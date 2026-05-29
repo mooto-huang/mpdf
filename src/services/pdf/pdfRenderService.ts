@@ -1,9 +1,13 @@
-import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist'
+import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { cloneBytes } from '../../utils/binary'
 
-GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString()
+GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+  import.meta.url,
+).toString()
 
 export const loadPdfDocument = async (pdfBytes: Uint8Array): Promise<any> => {
-  const task = getDocument({ data: pdfBytes })
+  const task = getDocument({ data: cloneBytes(pdfBytes) })
   return task.promise
 }
 

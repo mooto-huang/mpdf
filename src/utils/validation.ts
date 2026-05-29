@@ -22,6 +22,14 @@ export const validateFieldDraft = (draft: FieldDraft): string | null => {
     if (!draft.radioOptionValue?.trim()) {
       return '单选按钮必须填写选项值'
     }
+
+    if (typeof draft.defaultValue !== 'string') {
+      return '单选按钮默认值必须是文本类型'
+    }
+  }
+
+  if (draft.fieldType === 'checkbox' && typeof draft.defaultValue !== 'boolean') {
+    return '复选框默认值必须是布尔类型'
   }
 
   return null

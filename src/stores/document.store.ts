@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { cloneBytes } from '../utils/binary'
 
 export interface PageSize {
   width: number
@@ -15,7 +16,7 @@ export const useDocumentStore = defineStore('document', () => {
   const pageSizes = ref<Record<number, PageSize>>({})
 
   const setDocument = (bytes: Uint8Array, name: string) => {
-    pdfBytes.value = bytes
+    pdfBytes.value = cloneBytes(bytes)
     fileName.value = name
     pageCount.value = 0
     currentPage.value = 1

@@ -42,6 +42,15 @@
 - 导出前强约束：必须先退出编辑模式
 - 支持将编辑结果写回 PDF 并下载
 - 非文本字段（checkbox/radio/choice）支持创建或更新的首版写回逻辑
+- 导出时会内嵌中文字体（思源黑体）以支持中文字符显示
+
+## 中文导出字体准备
+
+请将字体文件放到：
+
+- `public/fonts/SourceHanSansSC-Regular.otf`
+
+详细说明见：`public/fonts/README.md`。
 
 ## 已确认的业务约束
 

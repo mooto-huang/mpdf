@@ -23,6 +23,7 @@ const state = reactive<FieldDraft>({
   required: false,
   visibility: 'visible',
   fontSize: 12,
+  autoSize: false,
   borderColor: '#409eff',
   backgroundColor: '#ffffff',
   align: 'left',
@@ -34,8 +35,42 @@ const state = reactive<FieldDraft>({
 })
 
 const isTextType = computed(() => state.fieldType === 'text')
+const isCheckboxType = computed(() => state.fieldType === 'checkbox')
 const isChoiceType = computed(() => state.fieldType === 'choice')
 const isRadioType = computed(() => state.fieldType === 'radio')
+const supportsTextFont = computed(() => state.fieldType === 'text' || state.fieldType === 'choice')
+const choiceOptions = computed(() => (state.optionsText ?? '').split(/\r?\n/))
+
+watch(
+  () => state.fieldType,
+  (type) => {
+    if (type === 'checkbox') {
+      if (typeof state.defaultValue !== 'boolean') {
+        state.defaultValue = false
+      }
+      return
+    }
+
+    if (typeof state.defaultValue !== 'string') {
+      state.defaultValue = ''
+    }
+  },
+)
+
+watch(
+  () => state.radioOptionValue,
+  (value) => {
+    if (state.fieldType !== 'radio') {
+      return
+    }
+    if (!value?.trim()) {
+      return
+    }
+    if (typeof state.defaultValue !== 'string' || !state.defaultValue.trim()) {
+      state.defaultValue = value
+    }
+  },
+)
 
 watch(
   () => props.modelValue,
@@ -52,6 +87,7 @@ watch(
       state.required = false
       state.visibility = 'visible'
       state.fontSize = 12
+  state.autoSize = false
       state.borderColor = '#409eff'
       state.backgroundColor = '#ffffff'
       state.align = 'left'
@@ -70,6 +106,7 @@ watch(
     state.required = props.field.flags.required
     state.visibility = props.field.flags.visibility
     state.fontSize = props.field.appearance.fontSize ?? 12
+  state.autoSize = props.field.appearance.autoSize ?? false
     state.borderColor = props.field.appearance.borderColor ?? '#409eff'
     state.backgroundColor = props.field.appearance.backgroundColor ?? '#ffffff'
     state.align = props.field.appearance.align ?? 'left'
@@ -117,8 +154,32 @@ const onSave = () => {
         <el-input v-model="state.fieldName" placeholder="请输入字段名称" />
       </el-form-item>
 
-      <el-form-item label="默认值">
-        <el-input v-model="state.defaultValue" placeholder="可选" />
+      <el-form-item label="默认值" v-if="isTextType">
+        <el-input v-model="state.defaultValue" placeholder="文本默认值" />
+      </el-form-item>
+
+      <el-form-item label="默认勾选" v-else-if="isCheckboxType">
+        <el-switch
+          :model-value="Boolean(state.defaultValue)"
+          active-text="选中"
+          inactive-text="未选中"
+          @update:model-value="(value: boolean) => (state.defaultValue = value)"
+        />
+      </el-form-item>
+
+      <el-form-item label="默认选项" v-else-if="isRadioType">
+        <el-input v-model="state.defaultValue" placeholder="默认选中的单选项值" />
+      </el-form-item>
+
+      <el-form-item label="默认选项" v-else-if="isChoiceType">
+        <el-select v-model="state.defaultValue" placeholder="选择默认值（可留空）" clearable filterable allow-create>
+          <el-option
+            v-for="(option, index) in choiceOptions"
+            :key="`${index}-${option}`"
+            :label="option === '' ? `（空行 #${index + 1}）` : option"
+            :value="option"
+          />
+        </el-select>
       </el-form-item>
 
       <el-form-item label="是否只读">
@@ -136,8 +197,12 @@ const onSave = () => {
         </el-select>
       </el-form-item>
 
-      <el-form-item label="字体大小">
-        <el-input-number v-model="state.fontSize" :min="8" :max="72" />
+      <el-form-item label="自动字号" v-if="supportsTextFont">
+        <el-checkbox v-model="state.autoSize">启用（/DA 字号写入 0）</el-checkbox>
+      </el-form-item>
+
+      <el-form-item label="字体大小" v-if="supportsTextFont">
+        <el-input-number v-model="state.fontSize" :min="8" :max="72" :disabled="state.autoSize" />
       </el-form-item>
 
       <el-form-item label="边框颜色">

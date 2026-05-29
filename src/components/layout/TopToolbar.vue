@@ -9,6 +9,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:page': [value: number]
   'update:scale': [value: number]
+  'open-pdf': []
 }>()
 
 const goPrev = () => {
@@ -31,6 +32,8 @@ const zoomOut = () => {
 <template>
   <div class="toolbar">
     <div class="left">
+      <el-button type="primary" size="small" @click="emit('open-pdf')">打开 PDF</el-button>
+      <el-divider direction="vertical" />
       <strong>{{ fileName || '未打开文件' }}</strong>
     </div>
     <div class="right">
@@ -59,6 +62,9 @@ const zoomOut = () => {
 
 .left {
   font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .right {

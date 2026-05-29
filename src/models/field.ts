@@ -13,6 +13,7 @@ export interface RectPdf {
 
 export interface FieldAppearance {
   fontSize?: number
+  autoSize?: boolean
   textColor?: string
   borderColor?: string
   backgroundColor?: string
@@ -54,6 +55,7 @@ export interface FieldDraft {
   required: boolean
   visibility: Visibility
   fontSize?: number
+  autoSize: boolean
   borderColor?: string
   backgroundColor?: string
   align?: TextAlign

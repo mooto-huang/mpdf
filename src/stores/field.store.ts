@@ -38,6 +38,14 @@ export const useFieldStore = defineStore('field', () => {
     markDirty()
   }
 
+  const removeField = (id: string) => {
+    const before = fields.value.length
+    fields.value = fields.value.filter((item) => item.id !== id)
+    if (fields.value.length !== before) {
+      markDirty()
+    }
+  }
+
   const fieldsByPage = computed(() => {
     const grouped = new Map<number, FieldModel[]>()
     for (const field of fields.value) {
@@ -62,6 +70,7 @@ export const useFieldStore = defineStore('field', () => {
     addField,
     updateField,
     updateRect,
+    removeField,
     clear,
   }
 })

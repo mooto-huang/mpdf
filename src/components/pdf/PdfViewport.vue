@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import FieldOverlayLayer from '../field/FieldOverlayLayer.vue'
 import { loadPdfDocument, renderPdfPage } from '../../services/pdf/pdfRenderService'
 
@@ -18,9 +18,24 @@ const emit = defineEmits<{
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const loading = ref(false)
 const error = ref('')
-const documentProxy = ref<any>(null)
+const documentProxy = shallowRef<any>(null)
 const pageWidth = ref(0)
 const pageHeight = ref(0)
+let isUnmounted = false
+let renderSeq = 0
+
+const destroyDocument = async () => {
+  if (!documentProxy.value) {
+    return
+  }
+  try {
+    await documentProxy.value.destroy?.()
+  } catch {
+    // 忽略销毁阶段异常，避免影响下一次加载。
+  } finally {
+    documentProxy.value = null
+  }
+}
 
 const viewportStyle = computed(() => ({
   width: `${pageWidth.value * props.scale}px`,
@@ -28,30 +43,49 @@ const viewportStyle = computed(() => ({
 }))
 
 const render = async () => {
-  if (!canvasRef.value) {
+  const seq = ++renderSeq
+  const canvas = canvasRef.value
+  if (!canvas || isUnmounted) {
     return
   }
+
   loading.value = true
   error.value = ''
   try {
     if (!documentProxy.value) {
       documentProxy.value = await loadPdfDocument(props.pdfBytes)
     }
-    const size = await renderPdfPage(documentProxy.value, props.pageNumber, props.scale, canvasRef.value)
+
+    if (isUnmounted || seq !== renderSeq) {
+      return
+    }
+
+    const size = await renderPdfPage(documentProxy.value, props.pageNumber, props.scale, canvas)
+
+    if (isUnmounted || seq !== renderSeq) {
+      return
+    }
+
     pageWidth.value = size.width
     pageHeight.value = size.height
     emit('pageMeta', { pageIndex: props.pageNumber - 1, width: size.width, height: size.height })
   } catch (unknownError) {
-    error.value = unknownError instanceof Error ? unknownError.message : 'PDF 渲染失败'
+    // 页面提示之外，保留控制台堆栈用于定位浏览器差异问题。
+    console.error('[PdfViewport] render failed:', unknownError)
+    if (!isUnmounted && seq === renderSeq) {
+      error.value = unknownError instanceof Error ? unknownError.message : 'PDF 渲染失败'
+    }
   } finally {
-    loading.value = false
+    if (!isUnmounted && seq === renderSeq) {
+      loading.value = false
+    }
   }
 }
 
 watch(
   () => props.pdfBytes,
   async () => {
-    documentProxy.value = null
+    await destroyDocument()
     await render()
   },
 )
@@ -64,7 +98,14 @@ watch(
 )
 
 onMounted(async () => {
+  isUnmounted = false
   await render()
+})
+
+onUnmounted(async () => {
+  isUnmounted = true
+  renderSeq += 1
+  await destroyDocument()
 })
 </script>
 

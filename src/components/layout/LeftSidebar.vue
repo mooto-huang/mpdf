@@ -6,11 +6,14 @@ defineProps<{
   fields: FieldModel[]
   currentPage: number
   selectedFieldId: string | null
+  hasSelectedField: boolean
 }>()
 
 const emit = defineEmits<{
   toggleEdit: []
   insertField: []
+  copyField: []
+  deleteField: []
   exportPdf: []
   locateField: [fieldId: string]
 }>()
@@ -31,6 +34,14 @@ const typeLabelMap: Record<FieldModel['fieldType'], string> = {
 
     <el-button type="success" :disabled="!isEditMode" @click="emit('insertField')">
       插入表单域
+    </el-button>
+
+    <el-button type="info" :disabled="!isEditMode || !hasSelectedField" @click="emit('copyField')">
+      复制字段
+    </el-button>
+
+    <el-button type="danger" :disabled="!isEditMode || !hasSelectedField" @click="emit('deleteField')">
+      删除字段
     </el-button>
 
     <el-button type="warning" @click="emit('exportPdf')">导出</el-button>
