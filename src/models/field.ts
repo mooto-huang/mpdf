@@ -11,6 +11,18 @@ export interface RectPdf {
   height: number
 }
 
+// PDF 标准字体（不需要嵌入）
+export type StandardFont = 'Helvetica' | 'TimesRoman' | 'Courier'
+
+// 内置字体（需要嵌入到 PDF）
+export type BuiltinFont = 'source-han-sans' | 'source-han-serif'
+
+// 系统字体（通过 queryLocalFonts 获取，需要嵌入）
+// 存储格式为 `system:${postscriptName}`
+export type SystemFont = `system:${string}`
+
+export type FontFamily = StandardFont | BuiltinFont | SystemFont
+
 export interface FieldAppearance {
   fontSize?: number
   autoSize?: boolean
@@ -19,6 +31,7 @@ export interface FieldAppearance {
   backgroundColor?: string
   borderWidth?: number
   align?: TextAlign
+  fontFamily?: FontFamily // 默认为 Helvetica
 }
 
 export interface FieldFlags {
@@ -59,6 +72,7 @@ export interface FieldDraft {
   borderColor?: string
   backgroundColor?: string
   align?: TextAlign
+  fontFamily?: FontFamily
   multiline?: boolean
   maxLen?: number
   optionsText?: string

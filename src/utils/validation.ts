@@ -32,5 +32,11 @@ export const validateFieldDraft = (draft: FieldDraft): string | null => {
     return '复选框默认值必须是布尔类型'
   }
 
+  // autoSize 仅对单行 text 字段有效
+  if (draft.autoSize && (draft.fieldType !== 'text' || draft.multiline)) {
+    draft.autoSize = false
+    return '自动字号仅支持单行文本框，已自动关闭'
+  }
+
   return null
 }

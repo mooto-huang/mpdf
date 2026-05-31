@@ -1,16 +1,33 @@
 import fontkit from '@pdf-lib/fontkit'
-import { PDFDocument, rgb, type PDFFont } from 'pdf-lib'
-import type { FieldModel } from '../../models/field'
+import { StandardFonts, PDFDocument, PDFDict, PDFStream, PDFName, PDFNumber, PDFString, PDFHexString, PDFArray, rgb, type PDFFont } from 'pdf-lib'
+import type { FieldModel, BuiltinFont } from '../../models/field'
+import { loadSystemFontData } from '../font/fontService'
 import { cloneBytes } from '../../utils/binary'
 
-const AUTO_SIZE_FLAG_BIT13 = 1 << 12
-
 const safeExportName = (field: FieldModel) => `${field.fieldName}-${field.id.slice(0, 6)}`
-const SOURCE_HAN_SANS_URLS = [
-  '/fonts/SourceHanSansSC-Regular.ttf',
-  '/fonts/SourceHanSansSC-Regular.otf',
-] as const
-let sourceHanSansCache: Uint8Array | null = null
+
+const BUILTIN_FONT_URLS: Record<BuiltinFont, string[]> = {
+  'source-han-sans': ['/fonts/SourceHanSansSC-Regular.ttf', '/fonts/SourceHanSansSC-Regular.otf'],
+  'source-han-serif': ['/fonts/SourceHanSerifCN-Regular.ttf'],
+}
+
+const builtinFontCache = new Map<BuiltinFont, Uint8Array>()
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+const fetchWithRetry = async (url: string, maxRetries = 3): Promise<ArrayBuffer> => {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return await response.arrayBuffer()
+    } catch (error) {
+      if (attempt === maxRetries - 1) throw error
+      await delay(500 * Math.pow(2, attempt))
+    }
+  }
+  throw new Error('Unreachable')
+}
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 
@@ -92,36 +109,75 @@ const isSupportedFontBytes = (bytes: Uint8Array) => {
   return false
 }
 
-const loadSourceHanSansBytes = async (): Promise<Uint8Array> => {
-  if (sourceHanSansCache) {
-    return cloneBytes(sourceHanSansCache)
-  }
+const loadBuiltinFontBytes = async (family: BuiltinFont): Promise<Uint8Array> => {
+  const cached = builtinFontCache.get(family)
+  if (cached) return cloneBytes(cached)
 
-  for (const url of SOURCE_HAN_SANS_URLS) {
-    const response = await fetch(url)
-    if (!response.ok) {
+  const urls = BUILTIN_FONT_URLS[family]
+  for (const url of urls) {
+    try {
+      const buffer = await fetchWithRetry(url)
+      const bytes = new Uint8Array(buffer)
+      if (!isSupportedFontBytes(bytes)) continue
+      builtinFontCache.set(family, bytes)
+      return cloneBytes(bytes)
+    } catch {
       continue
     }
-
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    if (!isSupportedFontBytes(bytes)) {
-      continue
-    }
-
-    sourceHanSansCache = bytes
-    return cloneBytes(bytes)
   }
 
+  const label = family === 'source-han-serif' ? '思源宋体' : '思源黑体'
   throw new Error(
-    '未加载到有效的思源黑体字体文件。' +
-      `请将 OTF 或 TTF 文件放到以下任一路径：${SOURCE_HAN_SANS_URLS.join(', ')}`,
+    `未加载到有效的${label}字体文件。请将字体文件放到以下任一路径：${urls.join(', ')}`,
   )
 }
 
-const prepareChineseFont = async (pdfDocument: PDFDocument): Promise<PDFFont> => {
-  pdfDocument.registerFontkit(fontkit)
-  const fontBytes = await loadSourceHanSansBytes()
-  return pdfDocument.embedFont(fontBytes, { subset: !isOtfCffBytes(fontBytes) })
+/**
+ * 根据 FontFamily 获取字体对象
+ * - StandardFont: 使用 pdf-lib 内置标准字体（不需要嵌入、不需要 fontkit）
+ * - BuiltinFont: 加载 public/fonts/ 中的字体文件（需要 fontkit）
+ * - SystemFont: 通过 fontService 加载系统字体（需要 fontkit）
+ */
+const getFont = async (
+  pdfDocument: PDFDocument,
+  fontFamily: string | undefined,
+  fontCache: Map<string, PDFFont>,
+): Promise<PDFFont> => {
+  const family = fontFamily || 'Helvetica'
+
+  const cached = fontCache.get(family)
+  if (cached) return cached
+
+  let font: PDFFont
+
+  // PDF 标准字体
+  if (family === 'Helvetica' || family === 'TimesRoman' || family === 'Courier') {
+    const standardFontName =
+      family === 'TimesRoman' ? StandardFonts.TimesRoman
+        : family === 'Courier' ? StandardFonts.Courier
+        : StandardFonts.Helvetica
+    font = await pdfDocument.embedFont(standardFontName)
+  }
+  // 内置中文字体
+  else if (family === 'source-han-sans' || family === 'source-han-serif') {
+    pdfDocument.registerFontkit(fontkit)
+    const fontBytes = await loadBuiltinFontBytes(family as BuiltinFont)
+    font = await pdfDocument.embedFont(fontBytes, { subset: !isOtfCffBytes(fontBytes) })
+  }
+  // 系统字体
+  else if (family.startsWith('system:')) {
+    pdfDocument.registerFontkit(fontkit)
+    const postscriptName = family.slice(7)
+    const fontData = await loadSystemFontData(postscriptName)
+    font = await pdfDocument.embedFont(new Uint8Array(fontData), { subset: true })
+  }
+  // Fallback
+  else {
+    font = await pdfDocument.embedFont(StandardFonts.Helvetica)
+  }
+
+  fontCache.set(family, font)
+  return font
 }
 
 const getTargetPage = (pdfDocument: PDFDocument, pageIndex: number) => {
@@ -218,53 +274,131 @@ const ensureRadioGroup = (
   }
 }
 
-const applyAutoSize = (field: FieldModel, target: unknown) => {
-  const acroField = (target as {
-    acroField?: {
-      setFlagTo?: (flag: number, enable: boolean) => void
-      setFontSize?: (fontSize: number) => void
+/** 获取字段的底层 PDFDict（处理 acroField 层级） */
+const getFieldDict = (target: unknown): PDFDict | null => {
+  try {
+    const acroField = (target as { acroField?: { dict?: unknown } }).acroField
+    if (!acroField) return null
+    const dict = (acroField as { dict?: unknown }).dict
+    return dict instanceof PDFDict ? dict : null
+  } catch {
+    return null
+  }
+}
+
+/** 获取字段的所有 Widget 字典（处理 Kids 结构） */
+const getWidgetDicts = (dict: PDFDict): PDFDict[] => {
+  try {
+    const dicts: PDFDict[] = [dict]
+    const kids = dict.lookup(PDFName.of('Kids'))
+    if (kids instanceof PDFArray) {
+      for (let i = 0; i < kids.size(); i++) {
+        const kid = kids.lookup(i)
+        if (kid instanceof PDFDict) dicts.push(kid)
+      }
     }
-  }).acroField
-
-  if (!acroField) {
-    return
-  }
-
-  const autoSize = Boolean(field.appearance.autoSize)
-  try {
-    acroField.setFlagTo?.(AUTO_SIZE_FLAG_BIT13, autoSize)
+    return dicts
   } catch {
-    // 忽略不支持的字段标志写入。
+    return [dict]
   }
+}
 
-  if (!autoSize) {
-    return
-  }
-
+/** 修改 /DA 中的字号 */
+const setDaFontSize = (dict: PDFDict, fontSize: number): void => {
   try {
-    acroField.setFontSize?.(0)
-  } catch {
-    // 某些字段不允许设置 0 字号，忽略即可。
+    const daValue = dict.lookup(PDFName.of('DA'))
+    if (!daValue) return
+    let daText: string
+    if (daValue instanceof PDFString) {
+      daText = daValue.asString()
+    } else if (daValue instanceof PDFHexString) {
+      daText = daValue.decodeText()
+    } else {
+      daText = String(daValue)
+    }
+    const updatedDa = daText
+      .replace(/\n/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\d+(?:\.\d+)?(?=\s+Tf)/, String(fontSize))
+    dict.set(PDFName.of('DA'), PDFString.of(updatedDa))
+  } catch { /* 静默 */ }
+}
+
+/** 将 /AP /N 替换为空外观流 */
+const replaceApWithEmptyStream = (widgetDict: PDFDict, pdfDocument: PDFDocument): void => {
+  try {
+    const ap = widgetDict.lookup(PDFName.of('AP'))
+    if (!(ap instanceof PDFDict)) return
+    const normalAppearance = ap.lookup(PDFName.of('N'))
+    if (!(normalAppearance instanceof PDFStream)) return
+    const bbox = normalAppearance.dict.get(PDFName.of('BBox'))
+    const subtype = normalAppearance.dict.get(PDFName.of('Subtype'))
+    const emptyStream = pdfDocument.context.stream(new Uint8Array([0x71, 0x20, 0x51])) // 'q Q'
+    if (bbox) emptyStream.dict.set(PDFName.of('BBox'), bbox)
+    if (subtype) emptyStream.dict.set(PDFName.of('Subtype'), subtype)
+    ap.set(PDFName.of('N'), pdfDocument.context.register(emptyStream))
+  } catch { /* 静默 */ }
+}
+
+/** 应用 autoSize 设置：/DA 字号=0 + /AP 存在（/DR 由 ensureAcroFormDR 统一设置） */
+const applyAutoSize = (field: FieldModel, target: unknown, pdfDocument: PDFDocument): void => {
+  if (field.fieldType !== 'text' || field.multiline) return
+  if (!field.appearance.autoSize) return
+
+  const dict = getFieldDict(target)
+  if (!dict) return
+
+  // /DA 字号设为 0 启用 autoSize
+  setDaFontSize(dict, 0)
+
+  // /AP 作为失焦回退渲染（"q Q" 空流即可）
+  const widgetDicts = getWidgetDicts(dict)
+  for (const widgetDict of widgetDicts) {
+    replaceApWithEmptyStream(widgetDict, pdfDocument)
   }
+}
+
+/** 确保 AcroForm 上存在 /DR（Default Resources），包含所用字体引用。
+ *  PDF 阅读器需要 /DR 中的字体度量来计算 autoSize 字号。
+ *  注意：pdf-lib 的 updateAppearances(font) 不会设置 AcroForm 级别的 /DR。 */
+const ensureAcroFormDR = (
+  form: ReturnType<PDFDocument['getForm']>,
+  fontCache: Map<string, PDFFont>,
+): void => {
+  try {
+    const acroFormDict = form.acroForm.dict
+    // 如果已有 /DR 则保留
+    if (acroFormDict.lookup(PDFName.of('DR'))) return
+
+    const ctx = acroFormDict.context
+    const fontsDict = ctx.obj({})
+
+    for (const [name, font] of fontCache.entries()) {
+      ;(fontsDict as PDFDict).set(PDFName.of(name), font.ref)
+    }
+
+    const drDict = ctx.obj({ Font: fontsDict })
+    acroFormDict.set(PDFName.of('DR'), ctx.register(drDict))
+  } catch { /* 静默 */ }
 }
 
 export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promise<Uint8Array> => {
   const pdfDocument = await PDFDocument.load(cloneBytes(bytes))
   const form = pdfDocument.getForm()
-  const chineseFont = await prepareChineseFont(pdfDocument)
-  const hasAutoSizeField = fields.some(
-    (field) =>
-      Boolean(field.appearance.autoSize) && (field.fieldType === 'text' || field.fieldType === 'choice'),
-  )
+  const fontCache = new Map<string, PDFFont>()
 
   for (const field of fields) {
     if (field.fieldType === 'text') {
       const textField = ensureTextField(form, field, pdfDocument)
-      applyAutoSize(field, textField)
+      const font = await getFont(pdfDocument, field.appearance.fontFamily, fontCache)
       textField.setText(typeof field.defaultValue === 'string' ? field.defaultValue : '')
-      if (!field.appearance.autoSize && field.appearance.fontSize && field.appearance.fontSize > 0) {
-        textField.setFontSize(field.appearance.fontSize)
-      }
+      // 对所有 text 字段（包括 autoSize）都显式设置字号，
+      // 确保 updateAppearances 生成的 /AP 外观流有有效字号
+      const fontSize = field.appearance.fontSize && field.appearance.fontSize > 0
+        ? field.appearance.fontSize
+        : 12
+      textField.setFontSize(fontSize)
       if (field.multiline) {
         textField.enableMultiline()
       } else {
@@ -273,9 +407,9 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
       if (field.maxLen && field.maxLen > 0) {
         textField.setMaxLength(field.maxLen)
       }
-      if (!field.appearance.autoSize) {
-        textField.updateAppearances(chineseFont)
-      }
+      // 始终调用 updateAppearances 生成外观并嵌入字体资源，autoSize 字段保留 /AP 作为兼容回退
+      textField.updateAppearances(font)
+      applyAutoSize(field, textField, pdfDocument)
       continue
     }
 
@@ -291,8 +425,7 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
 
     if (field.fieldType === 'choice') {
       const choice = ensureChoice(form, field, pdfDocument)
-      applyAutoSize(field, choice)
-      if (!field.appearance.autoSize && field.appearance.fontSize && field.appearance.fontSize > 0) {
+      if (field.appearance.fontSize && field.appearance.fontSize > 0) {
         try {
           choice.setFontSize(field.appearance.fontSize)
         } catch {
@@ -311,11 +444,10 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
         }
       }
 
-      if (!field.appearance.autoSize) {
-        ;(choice as unknown as { updateAppearances?: (font: PDFFont) => void }).updateAppearances?.(
-          chineseFont,
+      const font = await getFont(pdfDocument, field.appearance.fontFamily, fontCache)
+      ;(choice as unknown as { updateAppearances?: (font: PDFFont) => void }).updateAppearances?.(
+          font,
         )
-      }
       continue
     }
 
@@ -338,9 +470,8 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
     }
   }
 
-  if (!hasAutoSizeField) {
-    form.updateFieldAppearances(chineseFont)
-  }
+  // 设置 AcroForm /DR，PDF 阅读器需要它来计算 autoSize 字体大小
+  ensureAcroFormDR(form, fontCache)
 
   const saved = await pdfDocument.save()
   return new Uint8Array(saved)

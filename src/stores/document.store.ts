@@ -39,7 +39,7 @@ export const useDocumentStore = defineStore('document', () => {
   }
 
   const setScale = (value: number) => {
-    scale.value = Math.min(Math.max(value, 0.5), 3)
+    scale.value = Math.min(Math.max(value, 0.25), 3)
   }
 
   const setPageSize = (pageIndex: number, size: PageSize) => {

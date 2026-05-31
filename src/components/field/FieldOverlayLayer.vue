@@ -239,58 +239,58 @@ watch(
 
 .resize-handle {
   position: absolute;
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
   border: 1px solid #fff;
   background: #2563eb;
   padding: 0;
 }
 
 .handle-n {
-  top: -4px;
-  left: calc(50% - 4px);
+  top: -6px;
+  left: calc(50% - 6px);
   cursor: n-resize;
 }
 
 .handle-s {
-  bottom: -4px;
-  left: calc(50% - 4px);
+  bottom: -6px;
+  left: calc(50% - 6px);
   cursor: s-resize;
 }
 
 .handle-e {
-  right: -4px;
-  top: calc(50% - 4px);
+  right: -6px;
+  top: calc(50% - 6px);
   cursor: e-resize;
 }
 
 .handle-w {
-  left: -4px;
-  top: calc(50% - 4px);
+  left: -6px;
+  top: calc(50% - 6px);
   cursor: w-resize;
 }
 
 .handle-ne {
-  top: -4px;
-  right: -4px;
+  top: -6px;
+  right: -6px;
   cursor: ne-resize;
 }
 
 .handle-nw {
-  top: -4px;
-  left: -4px;
+  top: -6px;
+  left: -6px;
   cursor: nw-resize;
 }
 
 .handle-se {
-  bottom: -4px;
-  right: -4px;
+  bottom: -6px;
+  right: -6px;
   cursor: se-resize;
 }
 
 .handle-sw {
-  bottom: -4px;
-  left: -4px;
+  bottom: -6px;
+  left: -6px;
   cursor: sw-resize;
 }
 </style>

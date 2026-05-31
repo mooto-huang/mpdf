@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Document, EditPen, UploadFilled } from '@element-plus/icons-vue'
 import TopToolbar from '../components/layout/TopToolbar.vue'
 import LeftSidebar from '../components/layout/LeftSidebar.vue'
 import PdfViewport from '../components/pdf/PdfViewport.vue'
@@ -120,21 +121,28 @@ const cloneField = (field: FieldModel): FieldModel => ({
   radio: field.radio ? { ...field.radio } : undefined,
 })
 
-const onCopySelectedField = () => {
-  if (!editorStore.isEditMode || !selectedField.value) {
+const onCopySelectedField = (fieldId?: string) => {
+  const targetId = fieldId ?? editorStore.selectedFieldId
+  if (!editorStore.isEditMode || !targetId) {
     return
   }
-  copiedField.value = cloneField(selectedField.value)
+  const field = fieldStore.fields.find((item) => item.id === targetId)
+  if (!field) {
+    return
+  }
+  copiedField.value = cloneField(field)
   ElMessage.success('已复制字段，可使用 Ctrl/Cmd+V 粘贴')
 }
 
-const onDeleteSelectedField = () => {
-  if (!editorStore.isEditMode || !selectedField.value) {
+const onDeleteSelectedField = (fieldId?: string) => {
+  const targetId = fieldId ?? editorStore.selectedFieldId
+  if (!editorStore.isEditMode || !targetId) {
     return
   }
-  const targetId = selectedField.value.id
   fieldStore.removeField(targetId)
-  editorStore.setSelectedFieldId(null)
+  if (editorStore.selectedFieldId === targetId) {
+    editorStore.setSelectedFieldId(null)
+  }
   ElMessage.success('字段已删除')
 }
 
@@ -244,6 +252,20 @@ const onWindowKeydown = (event: KeyboardEvent) => {
   if (key === 'v' && copiedField.value) {
     event.preventDefault()
     onPasteCopiedField()
+    return
+  }
+
+  // Ctrl+Z: 撤销
+  if (key === 'z' && !event.shiftKey) {
+    event.preventDefault()
+    fieldStore.undo()
+    return
+  }
+
+  // Ctrl+Y 或 Ctrl+Shift+Z: 重做
+  if (key === 'y' || (key === 'z' && event.shiftKey)) {
+    event.preventDefault()
+    fieldStore.redo()
   }
 }
 
@@ -295,6 +317,7 @@ const toFieldModel = (draft: FieldDraft): FieldModel => {
       borderColor: draft.borderColor,
       backgroundColor: draft.backgroundColor,
       align: draft.align,
+      fontFamily: draft.fontFamily,
     },
     defaultValue:
       draft.fieldType === 'checkbox'
@@ -345,6 +368,7 @@ const onSaveField = (draft: FieldDraft) => {
       borderColor: draft.borderColor,
       backgroundColor: draft.backgroundColor,
       align: draft.align,
+      fontFamily: draft.fontFamily,
     },
     multiline: draft.multiline,
     maxLen: draft.maxLen,
@@ -419,42 +443,71 @@ onUnmounted(() => {
       :current-page="documentStore.currentPage"
       :page-count="documentStore.pageCount"
       :scale="documentStore.scale"
+      :is-edit-mode="editorStore.isEditMode"
       @open-pdf="openFilePicker"
       @update:page="documentStore.setCurrentPage"
       @update:scale="documentStore.setScale"
+      @export-pdf="onExport"
     />
 
-    <div class="body">
-      <LeftSidebar
-        :is-edit-mode="editorStore.isEditMode"
-        :fields="sortedFields"
-        :current-page="documentStore.currentPage"
-        :selected-field-id="editorStore.selectedFieldId"
-        :has-selected-field="hasSelectedField"
-        @toggle-edit="onToggleEdit"
-        @insert-field="onInsertField"
-        @copy-field="onCopySelectedField"
-        @delete-field="onDeleteSelectedField"
-        @export-pdf="onExport"
-        @locate-field="onLocateField"
-      />
-
-      <div class="content">
-        <PdfViewport
-          v-if="documentStore.pdfBytes"
-          :pdf-bytes="documentStore.pdfBytes"
-          :page-number="documentStore.currentPage"
-          :scale="documentStore.scale"
-          :can-edit="editorStore.isEditMode"
-          @page-meta="onPageMeta"
-          @edit-field="onEditField"
-        />
-
-        <div v-else class="empty-state">
-          <el-empty description="请选择一个 PDF 文件开始编辑" />
+    <!-- 空状态引导界面 -->
+    <div v-if="!hasDocument" class="welcome-state">
+      <div class="welcome-card">
+        <div class="welcome-icon">
+          <el-icon :size="56" color="#409eff"><Document /></el-icon>
+        </div>
+        <h1 class="welcome-title">PDF 表单编辑器</h1>
+        <p class="welcome-desc">打开 PDF 文件，即可查看、填写和编辑表单字段</p>
+        <el-button type="primary" size="large" @click="openFilePicker">
+          <el-icon class="btn-icon"><UploadFilled /></el-icon>
+          打开 PDF 文件
+        </el-button>
+        <div class="welcome-tips">
+          <div class="tip-item">
+            <el-icon :size="18" color="#409eff"><Document /></el-icon>
+            <span>查看和填写 PDF 表单</span>
+          </div>
+          <div class="tip-item">
+            <el-icon :size="18" color="#67c23a"><EditPen /></el-icon>
+            <span>编辑模式下可拖拽、调整和新增字段</span>
+          </div>
+          <div class="tip-item">
+            <el-icon :size="18" color="#e6a23c"><UploadFilled /></el-icon>
+            <span>修改完成后一键导出 PDF</span>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- 主编辑区域 -->
+    <template v-else>
+      <div class="body">
+        <LeftSidebar
+          :is-edit-mode="editorStore.isEditMode"
+          :fields="sortedFields"
+          :current-page="documentStore.currentPage"
+          :selected-field-id="editorStore.selectedFieldId"
+          :has-selected-field="hasSelectedField"
+          @toggle-edit="onToggleEdit"
+          @insert-field="onInsertField"
+          @edit-field="onEditField"
+          @copy-field="onCopySelectedField"
+          @delete-field="onDeleteSelectedField"
+          @locate-field="onLocateField"
+        />
+
+        <div class="content">
+          <PdfViewport
+            :pdf-bytes="documentStore.pdfBytes"
+            :page-number="documentStore.currentPage"
+            :scale="documentStore.scale"
+            :can-edit="editorStore.isEditMode"
+            @page-meta="onPageMeta"
+            @edit-field="onEditField"
+          />
+        </div>
+      </div>
+    </template>
 
     <input
       ref="fileInputRef"
@@ -477,7 +530,8 @@ onUnmounted(() => {
 .editor-page {
   display: flex;
   flex-direction: column;
-  background: #f8fafc;
+  background: #f0f2f5;
+  min-height: 100%;
 }
 
 .body {
@@ -492,12 +546,65 @@ onUnmounted(() => {
   display: flex;
 }
 
-.empty-state {
+.welcome-state {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f8fafc;
+  background: linear-gradient(180deg, #f0f5ff 0%, #e8f0fe 100%);
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 56px;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.06);
+  max-width: 480px;
+  width: 90vw;
+}
+
+.welcome-icon {
+  margin-bottom: 20px;
+}
+
+.welcome-title {
+  font-size: 26px;
+  font-weight: 600;
+  color: #1d2129;
+  margin: 0 0 8px;
+}
+
+.welcome-desc {
+  font-size: 15px;
+  color: #86909c;
+  margin: 0 0 28px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.btn-icon {
+  margin-right: 6px;
+}
+
+.welcome-tips {
+  margin-top: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding-top: 24px;
+  border-top: 1px solid #f2f3f5;
+}
+
+.tip-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: #4e5969;
 }
 
 .hidden-input {
