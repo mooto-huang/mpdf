@@ -25,12 +25,12 @@ const state = reactive<FieldDraft>({
   visibility: 'visible',
   fontSize: 12,
   autoSize: false,
-  borderColor: '#409eff',
-  backgroundColor: '#ffffff',
+  borderColor: '#000000',
+  backgroundColor: undefined,
   align: 'left',
   fontFamily: 'Helvetica' as FontFamily,
   multiline: false,
-  maxLen: 128,
+  maxLen: undefined,
   optionsText: '',
   radioGroupName: '',
   radioOptionValue: '',
@@ -42,6 +42,30 @@ const isChoiceType = computed(() => state.fieldType === 'choice')
 const isRadioType = computed(() => state.fieldType === 'radio')
 const supportsTextFont = computed(() => state.fieldType === 'text' || state.fieldType === 'choice')
 const choiceOptions = computed(() => (state.optionsText ?? '').split(/\r?\n/))
+
+// ---- 边框颜色"无" ----
+const noBorderColor = computed({
+  get: () => !state.borderColor,
+  set: (val: boolean) => {
+    state.borderColor = val ? undefined : '#000000'
+  },
+})
+
+// ---- 背景色"透明" ----
+const noBackgroundColor = computed({
+  get: () => !state.backgroundColor,
+  set: (val: boolean) => {
+    state.backgroundColor = val ? undefined : '#ffffff'
+  },
+})
+
+// ---- 最大字符数"不限制" ----
+const unlimitedMaxLen = computed({
+  get: () => !state.maxLen,
+  set: (val: boolean) => {
+    state.maxLen = val ? undefined : 128
+  },
+})
 
 const activeCollapse = computed(() => {
   const panels = ['basic']
@@ -99,12 +123,12 @@ watch(
       state.visibility = 'visible'
       state.fontSize = 12
       state.autoSize = false
-      state.borderColor = '#409eff'
-      state.backgroundColor = '#ffffff'
+      state.borderColor = '#000000'
+      state.backgroundColor = undefined
       state.align = 'left'
       state.fontFamily = 'Helvetica'
       state.multiline = false
-      state.maxLen = 128
+      state.maxLen = undefined
       state.optionsText = ''
       state.radioGroupName = ''
       state.radioOptionValue = ''
@@ -119,12 +143,12 @@ watch(
     state.visibility = props.field.flags.visibility
     state.fontSize = props.field.appearance.fontSize ?? 12
     state.autoSize = props.field.appearance.autoSize ?? false
-    state.borderColor = props.field.appearance.borderColor ?? '#409eff'
-    state.backgroundColor = props.field.appearance.backgroundColor ?? '#ffffff'
+    state.borderColor = props.field.appearance.borderColor ?? '#000000'
+    state.backgroundColor = props.field.appearance.backgroundColor ?? undefined
     state.align = props.field.appearance.align ?? 'left'
     state.fontFamily = props.field.appearance.fontFamily ?? 'Helvetica'
     state.multiline = props.field.multiline ?? false
-    state.maxLen = props.field.maxLen ?? 128
+    state.maxLen = props.field.maxLen ?? undefined
     state.optionsText = props.field.options?.join('\n') ?? ''
     state.radioGroupName = props.field.radio?.groupName ?? ''
     state.radioOptionValue = props.field.radio?.optionValue ?? ''
@@ -290,11 +314,17 @@ const onSave = () => {
           </el-form-item>
 
           <el-form-item label="边框颜色">
-            <el-color-picker v-model="state.borderColor" show-alpha />
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <el-checkbox v-model="noBorderColor">无</el-checkbox>
+              <el-color-picker v-model="state.borderColor" show-alpha :disabled="noBorderColor" />
+            </div>
           </el-form-item>
 
           <el-form-item label="背景色">
-            <el-color-picker v-model="state.backgroundColor" show-alpha />
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <el-checkbox v-model="noBackgroundColor">透明</el-checkbox>
+              <el-color-picker v-model="state.backgroundColor" show-alpha :disabled="noBackgroundColor" />
+            </div>
           </el-form-item>
         </el-form>
       </el-collapse-item>
@@ -322,7 +352,10 @@ const onSave = () => {
           </el-form-item>
 
           <el-form-item label="最大字符数" v-if="isTextType">
-            <el-input-number v-model="state.maxLen" :min="1" :max="2000" />
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <el-checkbox v-model="unlimitedMaxLen">不限制</el-checkbox>
+              <el-input-number v-model="state.maxLen" :min="1" :max="2000" :disabled="unlimitedMaxLen" />
+            </div>
           </el-form-item>
 
           <el-form-item label="单选组名" v-if="isRadioType">

@@ -4,7 +4,13 @@ import type { FieldModel, BuiltinFont } from '../../models/field'
 import { loadSystemFontData } from '../font/fontService'
 import { cloneBytes } from '../../utils/binary'
 
-const safeExportName = (field: FieldModel) => `${field.fieldName}-${field.id.slice(0, 6)}`
+/** 字段标志位 (Ff entry, PDF spec Table 221) */
+const FIELD_FLAG_READ_ONLY = 1 << 0  // bit 1
+const FIELD_FLAG_REQUIRED = 1 << 1    // bit 2
+
+/** 注解标志位 (F entry, PDF spec Table 170) */
+const ANNOT_FLAG_HIDDEN = 1 << 1   // bit 2
+const ANNOT_FLAG_NO_VIEW = 1 << 5  // bit 6
 
 const BUILTIN_FONT_URLS: Record<BuiltinFont, string[]> = {
   'source-han-sans': ['/fonts/SourceHanSansSC-Regular.ttf', '/fonts/SourceHanSansSC-Regular.otf'],
@@ -195,7 +201,7 @@ const ensureTextField = (
     return form.getTextField(field.fieldName)
   } catch {
     const page = getTargetPage(pdfDocument, field.pageIndex)
-    const created = form.createTextField(safeExportName(field))
+    const created = form.createTextField(field.fieldName)
     created.addToPage(page, {
       x: field.rectPdf.x,
       y: field.rectPdf.y,
@@ -217,7 +223,7 @@ const ensureCheckBox = (
     return form.getCheckBox(field.fieldName)
   } catch {
     const page = getTargetPage(pdfDocument, field.pageIndex)
-    const created = form.createCheckBox(safeExportName(field))
+    const created = form.createCheckBox(field.fieldName)
     created.addToPage(page, {
       x: field.rectPdf.x,
       y: field.rectPdf.y,
@@ -239,7 +245,7 @@ const ensureChoice = (
     return form.getDropdown(field.fieldName)
   } catch {
     const page = getTargetPage(pdfDocument, field.pageIndex)
-    const created = form.createDropdown(safeExportName(field))
+    const created = form.createDropdown(field.fieldName)
     created.addToPage(page, {
       x: field.rectPdf.x,
       y: field.rectPdf.y,
@@ -272,6 +278,31 @@ const ensureRadioGroup = (
     })
     return created
   }
+}
+
+/** 将字段的 rectPdf 写入 widget 的 /Rect，确保拖动后位置同步到 PDF */
+const updateWidgetRect = (target: unknown, rect: { x: number; y: number; width: number; height: number }): void => {
+  try {
+    const acroField = (target as { acroField?: { dict?: PDFDict } }).acroField
+    if (!acroField?.dict) return
+    const dict = acroField.dict
+    const { x, y, width, height } = rect
+    const rectArray = [x, y, x + width, y + height]
+
+    const kids = dict.lookup(PDFName.of('Kids'))
+    if (kids instanceof PDFArray && kids.size() > 0) {
+      // 字段有独立的 widget Kids
+      for (let i = 0; i < kids.size(); i++) {
+        const kid = kids.lookup(i)
+        if (kid instanceof PDFDict) {
+          kid.set(PDFName.of('Rect'), kid.context.obj(rectArray))
+        }
+      }
+    } else {
+      // 合并的 field+widget（字段自身即为 widget）
+      dict.set(PDFName.of('Rect'), dict.context.obj(rectArray))
+    }
+  } catch { /* 静默 */ }
 }
 
 /** 获取字段的底层 PDFDict（处理 acroField 层级） */
@@ -341,6 +372,92 @@ const replaceApWithEmptyStream = (widgetDict: PDFDict, pdfDocument: PDFDocument)
   } catch { /* 静默 */ }
 }
 
+/** 将字段标志（readOnly / required）写入 /Ff */
+const applyFieldFlags = (target: unknown, field: FieldModel): void => {
+  const dict = getFieldDict(target)
+  if (!dict) return
+  try {
+    const ffValue = dict.lookup(PDFName.of('Ff'))
+    let flags = 0
+    if (ffValue instanceof PDFNumber) {
+      flags = ffValue.asNumber()
+    }
+    if (field.flags.readOnly) {
+      flags |= FIELD_FLAG_READ_ONLY
+    } else {
+      flags &= ~FIELD_FLAG_READ_ONLY
+    }
+    if (field.flags.required) {
+      flags |= FIELD_FLAG_REQUIRED
+    } else {
+      flags &= ~FIELD_FLAG_REQUIRED
+    }
+    dict.set(PDFName.of('Ff'), PDFNumber.of(flags))
+  } catch { /* 静默 */ }
+}
+
+/** 将 visibility 写入 widget 注解的 /F 标志 */
+const applyVisibility = (target: unknown, field: FieldModel): void => {
+  const dict = getFieldDict(target)
+  if (!dict) return
+  try {
+    const widgetDicts = getWidgetDicts(dict)
+    for (const widgetDict of widgetDicts) {
+      const fValue = widgetDict.lookup(PDFName.of('F'))
+      let annotFlags = 0
+      if (fValue instanceof PDFNumber) {
+        annotFlags = fValue.asNumber()
+      }
+      if (field.flags.visibility === 'hidden') {
+        annotFlags |= ANNOT_FLAG_HIDDEN
+        annotFlags |= ANNOT_FLAG_NO_VIEW
+      } else {
+        annotFlags &= ~ANNOT_FLAG_HIDDEN
+        annotFlags &= ~ANNOT_FLAG_NO_VIEW
+      }
+      widgetDict.set(PDFName.of('F'), PDFNumber.of(annotFlags))
+    }
+  } catch { /* 静默 */ }
+}
+
+/** 将 alignment 写入字段的 /Q (Quadding) */
+const applyAlignment = (target: unknown, field: FieldModel): void => {
+  if (field.appearance.align === undefined) return
+  const dict = getFieldDict(target)
+  if (!dict) return
+  try {
+    const quadding = field.appearance.align === 'center' ? 1 : field.appearance.align === 'right' ? 2 : 0
+    dict.set(PDFName.of('Q'), PDFNumber.of(quadding))
+  } catch { /* 静默 */ }
+}
+
+/** 将文本颜色写入 /DA 中的 rg 操作符 */
+const setDaTextColor = (dict: PDFDict, colorHex: string): void => {
+  try {
+    const daValue = dict.lookup(PDFName.of('DA'))
+    if (!daValue) return
+    let daText: string
+    if (daValue instanceof PDFString) {
+      daText = daValue.asString()
+    } else if (daValue instanceof PDFHexString) {
+      daText = daValue.decodeText()
+    } else {
+      daText = String(daValue)
+    }
+    const hex = colorHex.replace('#', '')
+    if (!/^[0-9a-fA-F]{6}$/.test(hex)) return
+    const r = parseInt(hex.slice(0, 2), 16) / 255
+    const g = parseInt(hex.slice(2, 4), 16) / 255
+    const b = parseInt(hex.slice(4, 6), 16) / 255
+    const normalized = daText.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim()
+    const updatedDa = normalized.replace(
+      /[\d.]+\s+[\d.]+\s+[\d.]+\s+rg/,
+      `${r} ${g} ${b} rg`,
+    )
+    dict.set(PDFName.of('DA'), PDFString.of(updatedDa))
+  } catch { /* 静默 */ }
+}
+
 /** 应用 autoSize 设置：/DA 字号=0 + /AP 存在（/DR 由 ensureAcroFormDR 统一设置） */
 const applyAutoSize = (field: FieldModel, target: unknown, pdfDocument: PDFDocument): void => {
   if (field.fieldType !== 'text' || field.multiline) return
@@ -407,9 +524,20 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
       if (field.maxLen && field.maxLen > 0) {
         textField.setMaxLength(field.maxLen)
       }
+      // 写入 /DA 文本颜色（在 updateAppearances 之前，以便 AP 流使用正确颜色）
+      const textColor = field.appearance.textColor
+      if (textColor) {
+        const dict = getFieldDict(textField)
+        if (dict) setDaTextColor(dict, textColor)
+      }
+      // 写入 /Q 对齐方式（在 updateAppearances 之前，以便 AP 流使用正确对齐）
+      applyAlignment(textField, field)
       // 始终调用 updateAppearances 生成外观并嵌入字体资源，autoSize 字段保留 /AP 作为兼容回退
       textField.updateAppearances(font)
       applyAutoSize(field, textField, pdfDocument)
+      applyFieldFlags(textField, field)
+      applyVisibility(textField, field)
+      updateWidgetRect(textField, field.rectPdf)
       continue
     }
 
@@ -420,6 +548,9 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
       } else {
         checkbox.uncheck()
       }
+      applyFieldFlags(checkbox, field)
+      applyVisibility(checkbox, field)
+      updateWidgetRect(checkbox, field.rectPdf)
       continue
     }
 
@@ -445,9 +576,18 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
       }
 
       const font = await getFont(pdfDocument, field.appearance.fontFamily, fontCache)
+      // 写入 /DA 文本颜色
+      const choiceTextColor = field.appearance.textColor
+      if (choiceTextColor) {
+        const dict = getFieldDict(choice)
+        if (dict) setDaTextColor(dict, choiceTextColor)
+      }
       ;(choice as unknown as { updateAppearances?: (font: PDFFont) => void }).updateAppearances?.(
           font,
         )
+      applyFieldFlags(choice, field)
+      applyVisibility(choice, field)
+      updateWidgetRect(choice, field.rectPdf)
       continue
     }
 
@@ -467,6 +607,9 @@ export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promis
         })
         radio.select(optionValue)
       }
+      applyFieldFlags(radio, field)
+      applyVisibility(radio, field)
+      updateWidgetRect(radio, field.rectPdf)
     }
   }
 

@@ -384,11 +384,6 @@ const onSaveField = (draft: FieldDraft) => {
 }
 
 const onExport = async () => {
-  if (editorStore.isEditMode) {
-    ElMessage.warning('请先退出编辑模式后再导出')
-    return
-  }
-
   if (!documentStore.pdfBytes) {
     ElMessage.warning('请先打开 PDF 文件')
     return
@@ -405,6 +400,7 @@ const onExport = async () => {
     link.download = documentStore.fileName.replace(/\.pdf$/i, '') + '-edited.pdf'
     link.click()
     URL.revokeObjectURL(url)
+    editorStore.setMode('view')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '导出失败')
   }

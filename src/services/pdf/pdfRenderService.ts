@@ -34,7 +34,7 @@ export const renderPdfPage = async (
   canvas.width = Math.floor(viewport.width)
   canvas.height = Math.floor(viewport.height)
 
-  await page.render({ canvasContext: context, viewport, canvas }).promise
+  await page.render({ canvasContext: context, viewport, canvas, annotationMode: 0 }).promise
 
   return {
     width: baseViewport.width,

@@ -70,7 +70,8 @@ const onScalePreset = (value: number) => {
 
 <template>
   <div class="toolbar" :class="{ 'edit-mode': isEditMode }">
-    <div class="toolbar-group">
+    <!-- 左侧：打开按钮 + 文件名 -->
+    <div class="toolbar-left">
       <el-button size="small" @click="emit('open-pdf')">
         <el-icon class="btn-icon"><FolderOpened /></el-icon>
         打开
@@ -78,63 +79,63 @@ const onScalePreset = (value: number) => {
       <span class="file-name">{{ fileName || '未打开文件' }}</span>
     </div>
 
-    <el-divider direction="vertical" />
-
-    <div class="toolbar-group">
-      <el-button-group>
-        <el-button size="small" @click="goPrev" :disabled="currentPage <= 1">
-          <el-icon><ArrowLeft /></el-icon>
-        </el-button>
-        <el-input-number
-          v-model="pageInput"
-          size="small"
-          :min="1"
-          :max="pageCount || 1"
-          :controls="false"
-          class="page-input"
-          @change="onPageChange"
-        />
-        <span class="page-total">/ {{ pageCount || 1 }}</span>
-        <el-button size="small" @click="goNext" :disabled="currentPage >= pageCount">
-          <el-icon><ArrowRight /></el-icon>
-        </el-button>
-      </el-button-group>
-    </div>
-
-    <el-divider direction="vertical" />
-
-    <div class="toolbar-group">
-      <el-button-group>
-        <el-button size="small" @click="zoomOut" :disabled="scale <= 0.25">
-          <el-icon><ZoomOut /></el-icon>
-        </el-button>
-        <el-dropdown trigger="click" @command="onScalePreset">
-          <el-button size="small" class="scale-display">
-            {{ scalePercent }}%
-            <el-icon class="el-icon--right"><arrow-down /></el-icon>
+    <!-- 中间：放大/缩小 + 分页 -->
+    <div class="toolbar-center">
+      <div class="toolbar-group">
+        <el-button-group>
+          <el-button size="small" @click="zoomOut" :disabled="scale <= 0.25">
+            <el-icon><ZoomOut /></el-icon>
           </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item
-                v-for="preset in zoomPresets"
-                :key="preset.value"
-                :command="preset.value"
-                :class="{ 'is-active': Math.round(scale * 100) === Math.round(preset.value * 100) }"
-              >
-                {{ preset.label }}
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button size="small" @click="zoomIn" :disabled="scale >= 3">
-          <el-icon><ZoomIn /></el-icon>
-        </el-button>
-      </el-button-group>
+          <el-dropdown trigger="click" @command="onScalePreset">
+            <el-button size="small" class="scale-display">
+              {{ scalePercent }}%
+              <el-icon class="el-icon--right"><arrow-down /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="preset in zoomPresets"
+                  :key="preset.value"
+                  :command="preset.value"
+                  :class="{ 'is-active': Math.round(scale * 100) === Math.round(preset.value * 100) }"
+                >
+                  {{ preset.label }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button size="small" @click="zoomIn" :disabled="scale >= 3">
+            <el-icon><ZoomIn /></el-icon>
+          </el-button>
+        </el-button-group>
+      </div>
+
+      <el-divider direction="vertical" />
+
+      <div class="toolbar-group">
+        <el-button-group>
+          <el-button size="small" @click="goPrev" :disabled="currentPage <= 1">
+            <el-icon><ArrowLeft /></el-icon>
+          </el-button>
+          <el-input-number
+            v-model="pageInput"
+            size="small"
+            :min="1"
+            :max="pageCount || 1"
+            :controls="false"
+            class="page-input"
+            @change="onPageChange"
+          />
+          <span class="page-total">/ {{ pageCount || 1 }}</span>
+          <el-button size="small" @click="goNext" :disabled="currentPage >= pageCount">
+            <el-icon><ArrowRight /></el-icon>
+          </el-button>
+        </el-button-group>
+      </div>
     </div>
 
-    <el-divider direction="vertical" />
-
-    <div class="toolbar-group">
+    <!-- 右侧：导出按钮 -->
+    <div class="toolbar-right">
       <el-button size="small" type="success" @click="emit('export-pdf')">
         <el-icon class="btn-icon"><Download /></el-icon>
         导出 PDF
@@ -155,12 +156,34 @@ const onScalePreset = (value: number) => {
   padding: 0 16px;
   background: #fff;
   position: relative;
-  gap: 4px;
   flex-shrink: 0;
 }
 
 .toolbar.edit-mode {
   border-bottom-color: transparent;
+}
+
+.toolbar-left {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+}
+
+.toolbar-center {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar-right {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .toolbar-group {

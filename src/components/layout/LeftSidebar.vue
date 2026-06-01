@@ -51,6 +51,13 @@ const filteredFields = computed(() => {
   return props.fields.filter((f) => f.fieldName.toLowerCase().includes(query))
 })
 
+const onInsertField = () => {
+  if (!props.isEditMode) {
+    emit('toggleEdit')
+  }
+  emit('insertField')
+}
+
 const fieldTypeIcon: Record<FieldType, typeof Document> = {
   text: Document,
   checkbox: CircleCheck,
@@ -74,8 +81,7 @@ const fieldTypeIcon: Record<FieldType, typeof Document> = {
       <el-button
         type="primary"
         size="small"
-        :disabled="!isEditMode"
-        @click="emit('insertField')"
+        @click="onInsertField"
         class="insert-btn"
       >
         <el-icon class="btn-icon"><Plus /></el-icon>
