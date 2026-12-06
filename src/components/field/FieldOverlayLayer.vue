@@ -207,10 +207,15 @@ watch(
 
 .field-box {
   position: absolute;
-  border: 1px dashed #409eff;
-  background: rgba(64, 158, 255, 0.15);
+  border: 1.5px dashed #4f46e5;
+  background: rgba(79, 70, 229, 0.08);
   user-select: none;
   pointer-events: auto;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.field-box:hover {
+  background: rgba(79, 70, 229, 0.13);
 }
 
 .field-box.hidden {
@@ -218,79 +223,105 @@ watch(
 }
 
 .field-box.selected {
-  border-color: #f97316;
-  background: rgba(249, 115, 22, 0.16);
+  border-style: solid;
+  border-width: 1.5px;
+  border-color: #4f46e5;
+  background: rgba(79, 70, 229, 0.14);
+}
+
+:root[data-theme='pixel'] .field-box.selected {
+  border-width: 2px;
 }
 
 .badge {
   position: absolute;
   left: 0;
-  top: -20px;
-  font-size: 12px;
-  background: #1f2937;
-  color: #fff;
-  padding: 1px 6px;
-  border-radius: 4px;
+  top: -22px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--mono);
+  background: #4f46e5;
+  color: #ffffff;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.field-box:hover .badge,
+.field-box.selected .badge {
+  opacity: 1;
+}
+
+:root[data-theme='pixel'] .badge {
+  border: 1px solid #272448;
+  box-shadow: 2px 2px 0 #272448;
 }
 
 .resize-handle {
   position: absolute;
-  width: 12px;
-  height: 12px;
-  border: 1px solid #fff;
-  background: #2563eb;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #4f46e5;
+  border-radius: 9999px;
+  background: #ffffff;
   padding: 0;
 }
 
+:root[data-theme='pixel'] .resize-handle {
+  border-radius: 0px;
+}
+
 .handle-n {
-  top: -6px;
-  left: calc(50% - 6px);
+  top: -5px;
+  left: calc(50% - 5px);
   cursor: n-resize;
 }
 
 .handle-s {
-  bottom: -6px;
-  left: calc(50% - 6px);
+  bottom: -5px;
+  left: calc(50% - 5px);
   cursor: s-resize;
 }
 
 .handle-e {
-  right: -6px;
-  top: calc(50% - 6px);
+  right: -5px;
+  top: calc(50% - 5px);
   cursor: e-resize;
 }
 
 .handle-w {
-  left: -6px;
-  top: calc(50% - 6px);
+  left: -5px;
+  top: calc(50% - 5px);
   cursor: w-resize;
 }
 
 .handle-ne {
-  top: -6px;
-  right: -6px;
+  top: -5px;
+  right: -5px;
   cursor: ne-resize;
 }
 
 .handle-nw {
-  top: -6px;
-  left: -6px;
+  top: -5px;
+  left: -5px;
   cursor: nw-resize;
 }
 
 .handle-se {
-  bottom: -6px;
-  right: -6px;
+  bottom: -5px;
+  right: -5px;
   cursor: se-resize;
 }
 
 .handle-sw {
-  bottom: -6px;
-  left: -6px;
+  bottom: -5px;
+  left: -5px;
   cursor: sw-resize;
 }
 </style>

@@ -1,29 +1,130 @@
 :root {
-  --text: #4e5969;
-  --text-h: #1d2129;
-  --bg: #fff;
-  --border: #e5e7eb;
-  --accent: #409eff;
-  --accent-bg: rgba(64, 158, 255, 0.08);
-  --accent-border: rgba(64, 158, 255, 0.4);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
+  /* ── Modern Studio Theme (Default) ── */
+  --bg-app: #f6f8fb;
+  --bg-topbar: #ffffff;
+  --bg-sidebar: #fafafb;
+  --bg-inspector: #ffffff;
+  --bg-panel: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-input: #ffffff;
+  --bg-hover: #f1f5f9;
+  --bg-active: #eef2ff;
+  --bg-canvas: #f1f3f6;
+  --canvas-pattern: radial-gradient(rgba(15, 23, 42, 0.1) 1px, transparent 1px);
+  --canvas-pattern-size: 16px 16px;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --border-color: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-width: 1px;
+
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.45);
+  --accent-fg: #ffffff;
+
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info-violet: #7c3aed;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-card: 0 4px 20px rgba(15, 23, 42, 0.06);
+  --shadow-paper: 0 8px 28px rgba(15, 23, 42, 0.1), 0 1px 4px rgba(15, 23, 42, 0.06);
+  --shadow-btn: 0 1px 2px rgba(79, 70, 229, 0.2);
+  --shadow-hud: 0 6px 20px rgba(15, 23, 42, 0.1);
+
+  --sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  /* Element Plus token sync */
+  --el-color-primary: #4f46e5;
+  --el-color-primary-light-3: #6366f1;
+  --el-color-primary-light-5: #818cf8;
+  --el-color-primary-light-7: #c7d2fe;
+  --el-color-primary-light-8: #e0e7ff;
+  --el-color-primary-light-9: #eef2ff;
+  --el-color-primary-dark-2: #4338ca;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-border-color: #e2e8f0;
+  --el-text-color-primary: #0f172a;
+  --el-text-color-regular: #475569;
 
   font: 14px/150% var(--sans);
-  letter-spacing: 0.1px;
-  color: var(--text);
-  background: var(--bg);
+  color: var(--text-primary);
+  background: var(--bg-app);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+:root[data-theme='pixel'] {
+  /* ── Retro 16-bit Pixel Studio Theme ── */
+  --bg-app: #e2ddd0;
+  --bg-topbar: #faf6ee;
+  --bg-sidebar: #f3ede0;
+  --bg-inspector: #faf6ee;
+  --bg-panel: #e8e1d1;
+  --bg-card: #faf6ee;
+  --bg-input: #ffffff;
+  --bg-hover: #fef3c7;
+  --bg-active: #eef2ff;
+  --bg-canvas: #e2ddd0;
+  --canvas-pattern:
+    linear-gradient(to right, rgba(39, 36, 72, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(39, 36, 72, 0.06) 1px, transparent 1px);
+  --canvas-pattern-size: 16px 16px;
+
+  --text-primary: #272448;
+  --text-secondary: #433e68;
+  --text-muted: #6b6588;
+
+  --border-color: #272448;
+  --border-strong: #272448;
+  --border-width: 2px;
+
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --accent-border: #272448;
+  --accent-fg: #ffffff;
+
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info-violet: #7c3aed;
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-pill: 0px;
+
+  --shadow-sm: 2px 2px 0 #272448;
+  --shadow-card: 5px 5px 0 #272448;
+  --shadow-paper: 6px 6px 0 #272448;
+  --shadow-btn: 2px 2px 0 #272448;
+  --shadow-hud: 3px 3px 0 #272448;
+
+  --el-color-primary: #4f46e5;
+  --el-border-radius-base: 0px;
+  --el-border-radius-small: 0px;
+  --el-border-color: #272448;
+  --el-fill-color-blank: #ffffff;
+  --el-text-color-primary: #272448;
+  --el-text-color-regular: #433e68;
 }
 
 *,
@@ -35,22 +136,17 @@
 body {
   margin: 0;
   overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
 }
 
 h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 600;
-  color: var(--text-h);
+h2,
+h3 {
+  font-family: var(--sans);
+  font-weight: 700;
+  color: var(--text-primary);
   margin: 0;
-}
-
-h1 {
-  font-size: 24px;
-}
-
-h2 {
-  font-size: 18px;
 }
 
 p {
@@ -72,17 +168,53 @@ p {
   min-height: 0;
 }
 
-/* Element Plus overrides for consistency */
-.el-button--small {
-  font-size: 13px;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-.el-divider--vertical {
-  height: 1.2em;
-  margin: 0 8px;
-  border-color: #e5e7eb;
+/* Tactile button behavior for Pixel theme */
+:root[data-theme='pixel'] .studio-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none !important;
 }
 
-.el-input-number--small {
-  line-height: 28px;
+/* Element Plus consistency & dual-theme adaptation */
+:root[data-theme='pixel'] .el-dialog {
+  border: 2px solid #272448;
+  border-radius: 0;
+  box-shadow: 6px 6px 0 #272448;
+  background: #faf6ee;
+}
+
+:root[data-theme='pixel'] .el-dialog__header {
+  background: #f3ede0;
+  border-bottom: 2px solid #272448;
+  margin-right: 0;
+  padding: 12px 16px;
+}
+
+:root[data-theme='pixel'] .el-input__wrapper,
+:root[data-theme='pixel'] .el-select__wrapper,
+:root[data-theme='pixel'] .el-textarea__inner {
+  box-shadow: 0 0 0 2px #272448 inset !important;
+  border-radius: 0 !important;
+}
+
+:root[data-theme='pixel'] .el-button {
+  border: 2px solid #272448;
+  border-radius: 0;
+  box-shadow: 2px 2px 0 #272448;
+  font-weight: 600;
+}
+
+:root[data-theme='pixel'] .el-button:active:not(.is-disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+
+:root[data-theme='pixel'] .el-dropdown-menu,
+:root[data-theme='pixel'] .el-popper {
+  border: 2px solid #272448 !important;
+  border-radius: 0 !important;
+  box-shadow: 3px 3px 0 #272448 !important;
 }

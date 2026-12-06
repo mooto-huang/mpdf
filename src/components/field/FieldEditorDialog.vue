@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { FieldDraft, FieldModel, FontFamily } from '../../models/field'
+import type { FieldDraft, FieldModel, FieldType, FontFamily } from '../../models/field'
 import { validateFieldDraft } from '../../utils/validation'
 import { isLocalFontsSupported, querySystemFonts, type LocalFontInfo } from '../../services/font/fontService'
 
@@ -9,6 +9,7 @@ const props = defineProps<{
   modelValue: boolean
   mode: 'create' | 'edit'
   field: FieldModel | null
+  initialType?: FieldType
 }>()
 
 const emit = defineEmits<{
@@ -115,9 +116,10 @@ watch(
     }
 
     if (!props.field) {
-      state.fieldType = 'text'
+      const nextType = props.initialType ?? 'text'
+      state.fieldType = nextType
       state.fieldName = ''
-      state.defaultValue = ''
+      state.defaultValue = nextType === 'checkbox' ? false : ''
       state.readOnly = false
       state.required = false
       state.visibility = 'visible'
@@ -393,10 +395,10 @@ const onSave = () => {
 .field-collapse :deep(.el-collapse-item__header) {
   font-weight: 600;
   font-size: 14px;
-  color: #1d2129;
-  background: #f7f8fa;
+  color: var(--text-primary);
+  background: var(--bg-panel);
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border-bottom: none;
 }
 

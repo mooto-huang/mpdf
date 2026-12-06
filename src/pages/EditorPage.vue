@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Document, EditPen, UploadFilled } from '@element-plus/icons-vue'
 import TopToolbar from '../components/layout/TopToolbar.vue'
 import LeftSidebar from '../components/layout/LeftSidebar.vue'
+import WelcomeScreen from '../components/layout/WelcomeScreen.vue'
 import PdfViewport from '../components/pdf/PdfViewport.vue'
 import FieldEditorDialog from '../components/field/FieldEditorDialog.vue'
-import type { FieldDraft, FieldModel } from '../models/field'
+import FieldInspectorPanel from '../components/field/FieldInspectorPanel.vue'
+import type { FieldDraft, FieldModel, FieldType } from '../models/field'
 import { useDocumentStore } from '../stores/document.store'
 import { useEditorStore } from '../stores/editor.store'
 import { useFieldStore } from '../stores/field.store'
+import { useThemeStore } from '../stores/theme.store'
 import { extractPdfFields } from '../services/pdf/pdfFormService'
 import { getPdfPageCount } from '../services/pdf/pdfRenderService'
 import { exportPdf } from '../services/pdf/exportService'
@@ -18,10 +20,12 @@ import { createId } from '../utils/id'
 const documentStore = useDocumentStore()
 const editorStore = useEditorStore()
 const fieldStore = useFieldStore()
+useThemeStore()
 
 const preparing = ref(false)
 const dialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
+const dialogInitialType = ref<FieldType>('text')
 const editingField = ref<FieldModel | null>(null)
 const copiedField = ref<FieldModel | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -77,10 +81,10 @@ const openFilePicker = () => {
   fileInputRef.value?.click()
 }
 
-const onSelectPdf = async (event: Event) => {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file) {
+const loadPdfFile = async (file: File) => {
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  if (!isPdf) {
+    ElMessage.warning('请选择有效的 PDF 文件')
     return
   }
 
@@ -94,6 +98,18 @@ const onSelectPdf = async (event: Event) => {
     await prepareEditorData()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '打开 PDF 失败')
+  }
+}
+
+const onSelectPdf = async (event: Event) => {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (!file) {
+    return
+  }
+
+  try {
+    await loadPdfFile(file)
   } finally {
     target.value = ''
   }
@@ -106,8 +122,9 @@ const onToggleEdit = () => {
   editorStore.toggleMode()
 }
 
-const onInsertField = () => {
+const onInsertField = (fieldType: FieldType = 'text') => {
   dialogMode.value = 'create'
+  dialogInitialType.value = fieldType
   editingField.value = null
   dialogVisible.value = true
 }
@@ -290,8 +307,8 @@ const onLocateField = (fieldId: string) => {
 
 const toFieldModel = (draft: FieldDraft): FieldModel => {
   const currentSize = documentStore.pageSizes[documentStore.currentPage - 1]
-  const fallbackWidth = 160
-  const fallbackHeight = 32
+  const fallbackWidth = draft.fieldType === 'checkbox' || draft.fieldType === 'radio' ? 28 : 160
+  const fallbackHeight = draft.fieldType === 'checkbox' || draft.fieldType === 'radio' ? 28 : 32
   const centerX = currentSize ? Math.max((currentSize.width - fallbackWidth) / 2, 0) : 72
   const centerY = currentSize ? Math.max((currentSize.height - fallbackHeight) / 2, 0) : 72
 
@@ -340,7 +357,9 @@ const toFieldModel = (draft: FieldDraft): FieldModel => {
 
 const onSaveField = (draft: FieldDraft) => {
   if (dialogMode.value === 'create') {
-    fieldStore.addField(toFieldModel(draft))
+    const created = toFieldModel(draft)
+    fieldStore.addField(created)
+    editorStore.setSelectedFieldId(created.id)
     return
   }
 
@@ -440,42 +459,27 @@ onUnmounted(() => {
       :page-count="documentStore.pageCount"
       :scale="documentStore.scale"
       :is-edit-mode="editorStore.isEditMode"
+      :has-document="hasDocument"
+      :field-count="fieldStore.fields.length"
+      :can-undo="fieldStore.canUndo"
+      :can-redo="fieldStore.canRedo"
       @open-pdf="openFilePicker"
       @update:page="documentStore.setCurrentPage"
       @update:scale="documentStore.setScale"
       @export-pdf="onExport"
+      @toggle-edit="onToggleEdit"
+      @undo="fieldStore.undo()"
+      @redo="fieldStore.redo()"
     />
 
     <!-- 空状态引导界面 -->
-    <div v-if="!hasDocument" class="welcome-state">
-      <div class="welcome-card">
-        <div class="welcome-icon">
-          <el-icon :size="56" color="#409eff"><Document /></el-icon>
-        </div>
-        <h1 class="welcome-title">PDF 表单编辑器</h1>
-        <p class="welcome-desc">打开 PDF 文件，即可查看、填写和编辑表单字段</p>
-        <el-button type="primary" size="large" @click="openFilePicker">
-          <el-icon class="btn-icon"><UploadFilled /></el-icon>
-          打开 PDF 文件
-        </el-button>
-        <div class="welcome-tips">
-          <div class="tip-item">
-            <el-icon :size="18" color="#409eff"><Document /></el-icon>
-            <span>查看和填写 PDF 表单</span>
-          </div>
-          <div class="tip-item">
-            <el-icon :size="18" color="#67c23a"><EditPen /></el-icon>
-            <span>编辑模式下可拖拽、调整和新增字段</span>
-          </div>
-          <div class="tip-item">
-            <el-icon :size="18" color="#e6a23c"><UploadFilled /></el-icon>
-            <span>修改完成后一键导出 PDF</span>
-          </div>
-        </div>
-      </div>
-    </div>
+    <WelcomeScreen
+      v-if="!hasDocument"
+      @open-pdf="openFilePicker"
+      @drop-pdf="loadPdfFile"
+    />
 
-    <!-- 主编辑区域 -->
+    <!-- 三栏主编辑工作台 -->
     <template v-else>
       <div class="body">
         <LeftSidebar
@@ -494,14 +498,27 @@ onUnmounted(() => {
 
         <div class="content">
           <PdfViewport
-            :pdf-bytes="documentStore.pdfBytes"
+            :pdf-bytes="documentStore.pdfBytes!"
             :page-number="documentStore.currentPage"
             :scale="documentStore.scale"
             :can-edit="editorStore.isEditMode"
+            :selected-field="selectedField"
             @page-meta="onPageMeta"
             @edit-field="onEditField"
           />
         </div>
+
+        <FieldInspectorPanel
+          :field="selectedField"
+          :is-edit-mode="editorStore.isEditMode"
+          :total-fields="fieldStore.fields.length"
+          :current-page="documentStore.currentPage"
+          @update-field="fieldStore.updateField"
+          @update-rect="fieldStore.updateRect"
+          @copy-field="onCopySelectedField"
+          @delete-field="onDeleteSelectedField"
+          @open-dialog="onEditField"
+        />
       </div>
     </template>
 
@@ -517,6 +534,7 @@ onUnmounted(() => {
       v-model="dialogVisible"
       :mode="dialogMode"
       :field="editingField"
+      :initial-type="dialogInitialType"
       @save="onSaveField"
     />
   </div>
@@ -526,7 +544,7 @@ onUnmounted(() => {
 .editor-page {
   display: flex;
   flex-direction: column;
-  background: #f0f2f5;
+  background: var(--bg-app);
   min-height: 100%;
 }
 
@@ -540,67 +558,6 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   display: flex;
-}
-
-.welcome-state {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(180deg, #f0f5ff 0%, #e8f0fe 100%);
-}
-
-.welcome-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 48px 56px;
-  background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.06);
-  max-width: 480px;
-  width: 90vw;
-}
-
-.welcome-icon {
-  margin-bottom: 20px;
-}
-
-.welcome-title {
-  font-size: 26px;
-  font-weight: 600;
-  color: #1d2129;
-  margin: 0 0 8px;
-}
-
-.welcome-desc {
-  font-size: 15px;
-  color: #86909c;
-  margin: 0 0 28px;
-  text-align: center;
-  line-height: 1.6;
-}
-
-.btn-icon {
-  margin-right: 6px;
-}
-
-.welcome-tips {
-  margin-top: 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 100%;
-  padding-top: 24px;
-  border-top: 1px solid #f2f3f5;
-}
-
-.tip-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  color: #4e5969;
 }
 
 .hidden-input {
