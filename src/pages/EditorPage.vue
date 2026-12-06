@@ -131,6 +131,8 @@ const onInsertField = (fieldType: FieldType = 'text') => {
 
 const cloneField = (field: FieldModel): FieldModel => ({
   ...field,
+  sourceFieldName: undefined,
+  sourceWidgetIndex: undefined,
   rectPdf: { ...field.rectPdf },
   appearance: { ...field.appearance },
   flags: { ...field.flags },
@@ -305,6 +307,23 @@ const onLocateField = (fieldId: string) => {
   editorStore.setSelectedFieldId(field.id)
 }
 
+const onMoveFieldPage = (fieldId: string, pageIndex: number) => {
+  const target = fieldStore.fields.find((item) => item.id === fieldId)
+  if (!target) {
+    return
+  }
+  const pageSize = documentStore.pageSizes[pageIndex]
+  const clampedRect = pageSize
+    ? {
+        ...target.rectPdf,
+        x: Math.min(Math.max(target.rectPdf.x, 0), Math.max(0, pageSize.width - target.rectPdf.width)),
+        y: Math.min(Math.max(target.rectPdf.y, 0), Math.max(0, pageSize.height - target.rectPdf.height)),
+      }
+    : target.rectPdf
+  fieldStore.updateField(fieldId, { pageIndex, rectPdf: clampedRect })
+  documentStore.setCurrentPage(pageIndex + 1)
+}
+
 const toFieldModel = (draft: FieldDraft): FieldModel => {
   const currentSize = documentStore.pageSizes[documentStore.currentPage - 1]
   const fallbackWidth = draft.fieldType === 'checkbox' || draft.fieldType === 'radio' ? 28 : 160
@@ -331,6 +350,7 @@ const toFieldModel = (draft: FieldDraft): FieldModel => {
     appearance: {
       fontSize: draft.fontSize,
       autoSize: draft.autoSize,
+      textColor: draft.textColor,
       borderColor: draft.borderColor,
       backgroundColor: draft.backgroundColor,
       align: draft.align,
@@ -384,6 +404,7 @@ const onSaveField = (draft: FieldDraft) => {
     appearance: {
       fontSize: draft.fontSize,
       autoSize: draft.autoSize,
+      textColor: draft.textColor,
       borderColor: draft.borderColor,
       backgroundColor: draft.backgroundColor,
       align: draft.align,
@@ -505,6 +526,7 @@ onUnmounted(() => {
             :selected-field="selectedField"
             @page-meta="onPageMeta"
             @edit-field="onEditField"
+            @clear-selection="editorStore.setSelectedFieldId(null)"
           />
         </div>
 
@@ -513,8 +535,10 @@ onUnmounted(() => {
           :is-edit-mode="editorStore.isEditMode"
           :total-fields="fieldStore.fields.length"
           :current-page="documentStore.currentPage"
+          :page-count="documentStore.pageCount"
           @update-field="fieldStore.updateField"
           @update-rect="fieldStore.updateRect"
+          @move-field-page="onMoveFieldPage"
           @copy-field="onCopySelectedField"
           @delete-field="onDeleteSelectedField"
           @open-dialog="onEditField"

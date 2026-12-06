@@ -9,22 +9,34 @@ export const useFieldStore = defineStore('field', () => {
   // ── 撤销 / 重做 ──
   const history: FieldModel[][] = []
   const redoStack: FieldModel[][] = []
+  const historySize = ref(0)
+  const redoSize = ref(0)
   const MAX_HISTORY = 50
 
-  const saveSnapshot = () => {
-    history.push(JSON.parse(JSON.stringify(fields.value)))
+  const syncHistorySizes = () => {
+    historySize.value = history.length
+    redoSize.value = redoStack.length
+  }
+
+  const cloneSnapshot = (source: FieldModel[] = fields.value): FieldModel[] =>
+    JSON.parse(JSON.stringify(source))
+
+  const pushSnapshot = (snapshot: FieldModel[] = cloneSnapshot()) => {
+    history.push(snapshot)
     if (history.length > MAX_HISTORY) {
       history.shift()
     }
     redoStack.length = 0
+    syncHistorySizes()
   }
 
   const undo = () => {
     if (history.length === 0) {
       return
     }
-    redoStack.push(JSON.parse(JSON.stringify(fields.value)))
+    redoStack.push(cloneSnapshot())
     fields.value = history.pop()!
+    syncHistorySizes()
     markDirty()
   }
 
@@ -32,13 +44,14 @@ export const useFieldStore = defineStore('field', () => {
     if (redoStack.length === 0) {
       return
     }
-    history.push(JSON.parse(JSON.stringify(fields.value)))
+    history.push(cloneSnapshot())
     fields.value = redoStack.pop()!
+    syncHistorySizes()
     markDirty()
   }
 
-  const canUndo = computed(() => history.length > 0)
-  const canRedo = computed(() => redoStack.length > 0)
+  const canUndo = computed(() => historySize.value > 0)
+  const canRedo = computed(() => redoSize.value > 0)
 
   const setFields = (nextFields: FieldModel[]) => {
     fields.value = nextFields
@@ -50,27 +63,44 @@ export const useFieldStore = defineStore('field', () => {
   }
 
   const addField = (field: FieldModel) => {
-    saveSnapshot()
+    pushSnapshot()
     fields.value.push(field)
     markDirty()
   }
 
-  const updateField = (id: string, patch: Partial<FieldModel>) => {
+  const updateField = (id: string, patch: Partial<FieldModel>, recordHistory = true) => {
     const target = fields.value.find((item) => item.id === id)
     if (!target) {
       return
     }
-    saveSnapshot()
+    if (recordHistory) {
+      pushSnapshot()
+    }
     Object.assign(target, patch)
     markDirty()
   }
 
-  const updateRect = (id: string, rectPdf: RectPdf) => {
+  /** 在预览填写或交互拖拽中同步同组单选按钮的选中值 */
+  const selectRadioOption = (groupName: string, optionValue: string, recordHistory = true) => {
+    if (recordHistory) {
+      pushSnapshot()
+    }
+    for (const item of fields.value) {
+      if (item.fieldType === 'radio' && (item.radio?.groupName || item.fieldName) === groupName) {
+        item.defaultValue = optionValue
+      }
+    }
+    markDirty()
+  }
+
+  const updateRect = (id: string, rectPdf: RectPdf, recordHistory = true) => {
     const target = fields.value.find((item) => item.id === id)
     if (!target) {
       return
     }
-    saveSnapshot()
+    if (recordHistory) {
+      pushSnapshot()
+    }
     target.rectPdf = rectPdf
     markDirty()
   }
@@ -81,7 +111,7 @@ export const useFieldStore = defineStore('field', () => {
     if (!exists) {
       return
     }
-    saveSnapshot()
+    pushSnapshot()
     fields.value = fields.value.filter((item) => item.id !== id)
     if (fields.value.length !== before) {
       markDirty()
@@ -103,6 +133,7 @@ export const useFieldStore = defineStore('field', () => {
     dirty.value = false
     history.length = 0
     redoStack.length = 0
+    syncHistorySizes()
   }
 
   return {
@@ -111,10 +142,13 @@ export const useFieldStore = defineStore('field', () => {
     fieldsByPage,
     canUndo,
     canRedo,
+    cloneSnapshot,
+    pushSnapshot,
     setFields,
     markDirty,
     addField,
     updateField,
+    selectRadioOption,
     updateRect,
     removeField,
     undo,

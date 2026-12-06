@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   pageMeta: [meta: { pageIndex: number; width: number; height: number }]
   editField: [fieldId: string]
+  clearSelection: []
 }>()
 
 const themeStore = useThemeStore()
@@ -121,7 +122,7 @@ onUnmounted(async () => {
 </script>
 
 <template>
-  <div class="viewport-host">
+  <div class="viewport-host" @click="emit('clearSelection')">
     <div v-if="loading" class="state-pill">正在渲染 PDF...</div>
     <div v-else-if="error" class="state-pill error">{{ error }}</div>
 

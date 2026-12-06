@@ -49,6 +49,10 @@ export interface FieldModel {
   id: string
   fieldType: FieldType
   fieldName: string
+  /** 来源 PDF 中的原始字段名（用于导出时处理重命名/删除同步） */
+  sourceFieldName?: string
+  /** 来源 PDF 中的 widget 索引（用于区分同字段的多 widget） */
+  sourceWidgetIndex?: number
   pageIndex: number
   rectPdf: RectPdf
   flags: FieldFlags
@@ -69,6 +73,7 @@ export interface FieldDraft {
   visibility: Visibility
   fontSize?: number
   autoSize: boolean
+  textColor?: string
   borderColor?: string
   backgroundColor?: string
   align?: TextAlign

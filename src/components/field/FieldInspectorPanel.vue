@@ -11,11 +11,13 @@ const props = defineProps<{
   isEditMode: boolean
   totalFields: number
   currentPage: number
+  pageCount: number
 }>()
 
 const emit = defineEmits<{
   updateField: [id: string, patch: Partial<FieldModel>]
   updateRect: [id: string, rect: FieldModel['rectPdf']]
+  moveFieldPage: [id: string, pageIndex: number]
   copyField: [id: string]
   deleteField: [id: string]
   openDialog: [id: string]
@@ -257,6 +259,24 @@ const roundPt = (v: number) => Math.round(v * 10) / 10
             </el-select>
           </div>
 
+          <div class="prop-field">
+            <label class="prop-label">所在页码</label>
+            <el-select
+              size="small"
+              style="width: 100%"
+              :disabled="!isEditMode || pageCount <= 1"
+              :model-value="field.pageIndex"
+              @change="(val: number) => emit('moveFieldPage', field!.id, val)"
+            >
+              <el-option
+                v-for="p in Math.max(1, pageCount)"
+                :key="p"
+                :label="`第 ${p} 页`"
+                :value="p - 1"
+              />
+            </el-select>
+          </div>
+
           <div class="flag-grid">
             <button
               type="button"
@@ -382,6 +402,19 @@ const roundPt = (v: number) => Math.round(v * 10) / 10
                   {{ item.label }}
                 </button>
               </div>
+            </div>
+          </div>
+
+          <div v-if="supportsTextFont" class="prop-field">
+            <label class="prop-label">文字颜色</label>
+            <div class="color-box">
+              <el-color-picker
+                size="small"
+                :disabled="!isEditMode"
+                :model-value="field.appearance.textColor ?? '#000000'"
+                @change="(val: string | null) => updateAppearance({ textColor: val ?? '#000000' })"
+              />
+              <span class="color-hex">{{ field.appearance.textColor || '#000000' }}</span>
             </div>
           </div>
 

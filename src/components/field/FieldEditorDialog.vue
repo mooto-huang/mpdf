@@ -26,6 +26,7 @@ const state = reactive<FieldDraft>({
   visibility: 'visible',
   fontSize: 12,
   autoSize: false,
+  textColor: '#000000',
   borderColor: '#000000',
   backgroundColor: undefined,
   align: 'left',
@@ -125,6 +126,7 @@ watch(
       state.visibility = 'visible'
       state.fontSize = 12
       state.autoSize = false
+      state.textColor = '#000000'
       state.borderColor = '#000000'
       state.backgroundColor = undefined
       state.align = 'left'
@@ -145,7 +147,8 @@ watch(
     state.visibility = props.field.flags.visibility
     state.fontSize = props.field.appearance.fontSize ?? 12
     state.autoSize = props.field.appearance.autoSize ?? false
-    state.borderColor = props.field.appearance.borderColor ?? '#000000'
+    state.textColor = props.field.appearance.textColor ?? '#000000'
+    state.borderColor = props.field.appearance.borderColor ?? undefined
     state.backgroundColor = props.field.appearance.backgroundColor ?? undefined
     state.align = props.field.appearance.align ?? 'left'
     state.fontFamily = props.field.appearance.fontFamily ?? 'Helvetica'
@@ -313,6 +316,10 @@ const onSave = () => {
               <el-option label="居中" value="center" />
               <el-option label="右对齐" value="right" />
             </el-select>
+          </el-form-item>
+
+          <el-form-item label="文字颜色" v-if="supportsTextFont">
+            <el-color-picker v-model="state.textColor" />
           </el-form-item>
 
           <el-form-item label="边框颜色">

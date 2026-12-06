@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import type { FieldModel } from '../../models/field'
 import { useEditorStore } from '../../stores/editor.store'
 import { useFieldStore } from '../../stores/field.store'
 import { pdfRectToViewRect, viewRectToPdfRect } from '../../services/editor/coordinateService'
@@ -27,6 +28,8 @@ const active = ref<{
   startRect: Rect
   startClientX: number
   startClientY: number
+  beforeSnapshot: FieldModel[]
+  moved: boolean
 } | null>(null)
 
 const handles: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
@@ -41,6 +44,61 @@ const viewRectMap = computed(() => {
   return result
 })
 
+const mapCssFontFamily = (fontFamily?: string): string => {
+  if (fontFamily === 'TimesRoman') return 'Times New Roman, Times, serif'
+  if (fontFamily === 'Courier') return 'Courier New, Courier, monospace'
+  if (fontFamily === 'source-han-serif') return '"Source Han Serif CN", "Noto Serif CJK SC", serif'
+  if (fontFamily === 'source-han-sans') return '"Source Han Sans SC", "Noto Sans CJK SC", sans-serif'
+  if (fontFamily?.startsWith('system:')) return `"${fontFamily.slice(7)}", sans-serif`
+  return 'Helvetica, Arial, sans-serif'
+}
+
+const getBoxStyle = (field: FieldModel) => {
+  const rect = viewRectMap.value.get(field.id)
+  const isSel = isSelected(field.id)
+  const borderWidth = field.appearance.borderWidth ?? 1
+
+  let border = '1px dashed rgba(79, 70, 229, 0.55)'
+  if (props.canEdit) {
+    border = isSel
+      ? '2px solid #4f46e5'
+      : field.appearance.borderColor
+        ? `${Math.max(1, borderWidth)}px dashed ${field.appearance.borderColor}`
+        : '1.5px dashed rgba(79, 70, 229, 0.65)'
+  } else {
+    border = field.appearance.borderColor
+      ? `${Math.max(1, borderWidth)}px solid ${field.appearance.borderColor}`
+      : '1px solid rgba(148, 163, 184, 0.45)'
+  }
+
+  return {
+    left: `${rect?.x ?? 0}px`,
+    top: `${rect?.y ?? 0}px`,
+    width: `${rect?.width ?? 0}px`,
+    height: `${rect?.height ?? 0}px`,
+    cursor: props.canEdit ? 'move' : field.flags.readOnly ? 'default' : 'auto',
+    border,
+    backgroundColor:
+      field.appearance.backgroundColor ??
+      (props.canEdit ? (isSel ? 'rgba(79, 70, 229, 0.12)' : 'rgba(79, 70, 229, 0.06)') : 'transparent'),
+    display: !props.canEdit && field.flags.visibility === 'hidden' ? 'none' : 'flex',
+  }
+}
+
+const getTextStyle = (field: FieldModel) => {
+  const rect = viewRectMap.value.get(field.id)
+  const baseFontSize = field.appearance.autoSize
+    ? Math.max(9, Math.min(20, ((rect?.height ?? 24) * 0.58) / props.scale))
+    : field.appearance.fontSize ?? 12
+
+  return {
+    fontSize: `${baseFontSize * props.scale}px`,
+    fontFamily: mapCssFontFamily(field.appearance.fontFamily),
+    color: field.appearance.textColor ?? '#0f172a',
+    textAlign: field.appearance.align ?? 'left',
+  }
+}
+
 const onFieldMouseDown = (event: MouseEvent, fieldId: string) => {
   if (!props.canEdit) {
     return
@@ -52,6 +110,7 @@ const onFieldMouseDown = (event: MouseEvent, fieldId: string) => {
   }
 
   event.preventDefault()
+  event.stopPropagation()
   editorStore.setSelectedFieldId(fieldId)
   active.value = {
     type: 'drag',
@@ -59,6 +118,8 @@ const onFieldMouseDown = (event: MouseEvent, fieldId: string) => {
     startRect: { ...rect },
     startClientX: event.clientX,
     startClientY: event.clientY,
+    beforeSnapshot: fieldStore.cloneSnapshot(),
+    moved: false,
   }
 }
 
@@ -82,12 +143,14 @@ const onHandleMouseDown = (event: MouseEvent, fieldId: string, handle: ResizeHan
     startRect: { ...rect },
     startClientX: event.clientX,
     startClientY: event.clientY,
+    beforeSnapshot: fieldStore.cloneSnapshot(),
+    moved: false,
   }
 }
 
 const updateFieldRectFromView = (fieldId: string, rectView: Rect) => {
   const rectPdf = viewRectToPdfRect(rectView, props.pageHeight, props.scale)
-  fieldStore.updateRect(fieldId, rectPdf)
+  fieldStore.updateRect(fieldId, rectPdf, false)
 }
 
 const onMouseMove = (event: MouseEvent) => {
@@ -103,6 +166,9 @@ const onMouseMove = (event: MouseEvent) => {
 
   const deltaX = event.clientX - interaction.startClientX
   const deltaY = event.clientY - interaction.startClientY
+  if (Math.abs(deltaX) > 0 || Math.abs(deltaY) > 0) {
+    interaction.moved = true
+  }
 
   let nextRect: Rect
   const maxWidth = props.pageWidth * props.scale
@@ -134,6 +200,10 @@ const onMouseMove = (event: MouseEvent) => {
 }
 
 const onMouseUp = () => {
+  const interaction = active.value
+  if (interaction?.moved) {
+    fieldStore.pushSnapshot(interaction.beforeSnapshot)
+  }
   active.value = null
 }
 
@@ -155,6 +225,35 @@ const onFieldDoubleClick = (fieldId: string) => {
   emit('editField', fieldId)
 }
 
+const onPreviewTextInput = (field: FieldModel, event: Event) => {
+  if (props.canEdit || field.flags.readOnly) return
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement
+  fieldStore.updateField(field.id, { defaultValue: target.value }, false)
+}
+
+const onPreviewCheckboxToggle = (field: FieldModel) => {
+  if (props.canEdit || field.flags.readOnly) return
+  fieldStore.updateField(field.id, { defaultValue: !field.defaultValue }, true)
+}
+
+const onPreviewRadioSelect = (field: FieldModel) => {
+  if (props.canEdit || field.flags.readOnly) return
+  const groupName = field.radio?.groupName || field.fieldName
+  const optionValue = field.radio?.optionValue || 'option-1'
+  fieldStore.selectRadioOption(groupName, optionValue, true)
+}
+
+const onPreviewChoiceChange = (field: FieldModel, event: Event) => {
+  if (props.canEdit || field.flags.readOnly) return
+  const target = event.target as HTMLSelectElement
+  fieldStore.updateField(field.id, { defaultValue: target.value }, true)
+}
+
+const isRadioChecked = (field: FieldModel) =>
+  typeof field.defaultValue === 'string' &&
+  field.defaultValue.length > 0 &&
+  field.defaultValue === (field.radio?.optionValue ?? '')
+
 watch(
   () => props.canEdit,
   (editable) => {
@@ -171,18 +270,96 @@ watch(
       v-for="field in visibleFields"
       :key="field.id"
       class="field-box"
-      :class="{ selected: isSelected(field.id), hidden: field.flags.visibility === 'hidden' }"
-      :style="{
-        left: `${viewRectMap.get(field.id)?.x ?? 0}px`,
-        top: `${viewRectMap.get(field.id)?.y ?? 0}px`,
-        width: `${viewRectMap.get(field.id)?.width ?? 0}px`,
-        height: `${viewRectMap.get(field.id)?.height ?? 0}px`,
-        cursor: canEdit ? 'move' : 'default',
+      :class="{
+        selected: canEdit && isSelected(field.id),
+        hidden: field.flags.visibility === 'hidden',
+        'preview-mode': !canEdit,
       }"
+      :style="getBoxStyle(field)"
       @mousedown="onFieldMouseDown($event, field.id)"
-      @dblclick="onFieldDoubleClick(field.id)"
+      @dblclick.stop="onFieldDoubleClick(field.id)"
+      @click.stop
     >
-      <span class="badge">{{ field.fieldName }}</span>
+      <span v-if="canEdit" class="badge">{{ field.fieldName }}</span>
+
+      <!-- 真实表单控件 / 所见即所得预览 -->
+      <template v-if="field.fieldType === 'text'">
+        <textarea
+          v-if="!canEdit && field.multiline"
+          class="live-input live-textarea"
+          :style="getTextStyle(field)"
+          :value="typeof field.defaultValue === 'string' ? field.defaultValue : ''"
+          :readonly="field.flags.readOnly"
+          :maxlength="field.maxLen"
+          @input="onPreviewTextInput(field, $event)"
+        />
+        <input
+          v-else-if="!canEdit"
+          type="text"
+          class="live-input"
+          :style="getTextStyle(field)"
+          :value="typeof field.defaultValue === 'string' ? field.defaultValue : ''"
+          :readonly="field.flags.readOnly"
+          :maxlength="field.maxLen"
+          @input="onPreviewTextInput(field, $event)"
+        />
+        <div
+          v-else
+          class="live-preview-text"
+          :class="{ multiline: field.multiline }"
+          :style="getTextStyle(field)"
+        >
+          {{ typeof field.defaultValue === 'string' ? field.defaultValue : '' }}
+        </div>
+      </template>
+
+      <template v-else-if="field.fieldType === 'checkbox'">
+        <button
+          type="button"
+          class="live-check"
+          :class="{ checked: Boolean(field.defaultValue), readonly: field.flags.readOnly }"
+          :disabled="canEdit || field.flags.readOnly"
+          @click="onPreviewCheckboxToggle(field)"
+        >
+          <span v-if="field.defaultValue" class="check-mark">✓</span>
+        </button>
+      </template>
+
+      <template v-else-if="field.fieldType === 'radio'">
+        <button
+          type="button"
+          class="live-radio"
+          :class="{ checked: isRadioChecked(field), readonly: field.flags.readOnly }"
+          :disabled="canEdit || field.flags.readOnly"
+          @click="onPreviewRadioSelect(field)"
+        >
+          <span v-if="isRadioChecked(field)" class="radio-dot" />
+        </button>
+      </template>
+
+      <template v-else-if="field.fieldType === 'choice'">
+        <select
+          v-if="!canEdit"
+          class="live-select"
+          :style="getTextStyle(field)"
+          :value="typeof field.defaultValue === 'string' ? field.defaultValue : ''"
+          :disabled="field.flags.readOnly"
+          @change="onPreviewChoiceChange(field, $event)"
+        >
+          <option value="" />
+          <option
+            v-for="(option, idx) in field.options ?? []"
+            :key="`${idx}-${option}`"
+            :value="option"
+          >
+            {{ option }}
+          </option>
+        </select>
+        <div v-else class="live-preview-choice" :style="getTextStyle(field)">
+          <span class="choice-text">{{ typeof field.defaultValue === 'string' ? field.defaultValue : '' }}</span>
+          <span class="choice-arrow">▾</span>
+        </div>
+      </template>
 
       <template v-if="canEdit && isSelected(field.id)">
         <button
@@ -207,15 +384,10 @@ watch(
 
 .field-box {
   position: absolute;
-  border: 1.5px dashed #4f46e5;
-  background: rgba(79, 70, 229, 0.08);
+  align-items: center;
   user-select: none;
   pointer-events: auto;
   transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.field-box:hover {
-  background: rgba(79, 70, 229, 0.13);
 }
 
 .field-box.hidden {
@@ -223,14 +395,103 @@ watch(
 }
 
 .field-box.selected {
-  border-style: solid;
-  border-width: 1.5px;
-  border-color: #4f46e5;
-  background: rgba(79, 70, 229, 0.14);
+  z-index: 5;
 }
 
-:root[data-theme='pixel'] .field-box.selected {
-  border-width: 2px;
+.live-input,
+.live-select {
+  width: 100%;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 2px 4px;
+  margin: 0;
+  box-sizing: border-box;
+  line-height: 1.25;
+}
+
+.live-textarea {
+  resize: none;
+  overflow: auto;
+}
+
+.live-input:focus,
+.live-select:focus {
+  background: rgba(79, 70, 229, 0.06);
+}
+
+.live-preview-text {
+  width: 100%;
+  padding: 2px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  line-height: 1.25;
+}
+
+.live-preview-text.multiline {
+  height: 100%;
+  white-space: pre-wrap;
+  align-self: flex-start;
+}
+
+.live-preview-choice {
+  width: 100%;
+  height: 100%;
+  padding: 2px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.choice-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice-arrow {
+  font-size: 11px;
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+
+.live-check,
+.live-radio {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.live-check:disabled,
+.live-radio:disabled {
+  cursor: inherit;
+}
+
+.check-mark {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1;
+}
+
+.radio-dot {
+  width: 45%;
+  height: 45%;
+  max-width: 10px;
+  max-height: 10px;
+  border-radius: 9999px;
+  background: #0f172a;
 }
 
 .badge {

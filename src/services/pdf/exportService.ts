@@ -1,16 +1,34 @@
 import fontkit from '@pdf-lib/fontkit'
-import { StandardFonts, PDFDocument, PDFDict, PDFStream, PDFName, PDFNumber, PDFString, PDFHexString, PDFArray, rgb, type PDFFont } from 'pdf-lib'
-import type { FieldModel, BuiltinFont } from '../../models/field'
+import {
+  PDFArray,
+  PDFCheckBox,
+  PDFDict,
+  PDFDocument,
+  PDFDropdown,
+  PDFHexString,
+  PDFName,
+  PDFNumber,
+  PDFOptionList,
+  PDFRadioGroup,
+  PDFStream,
+  PDFString,
+  PDFTextField,
+  StandardFonts,
+  rgb,
+  type PDFField,
+  type PDFFont,
+} from 'pdf-lib'
+import type { BuiltinFont, FieldModel, FieldType } from '../../models/field'
 import { loadSystemFontData } from '../font/fontService'
 import { cloneBytes } from '../../utils/binary'
 
 /** 字段标志位 (Ff entry, PDF spec Table 221) */
-const FIELD_FLAG_READ_ONLY = 1 << 0  // bit 1
-const FIELD_FLAG_REQUIRED = 1 << 1    // bit 2
+const FIELD_FLAG_READ_ONLY = 1 << 0 // bit 1
+const FIELD_FLAG_REQUIRED = 1 << 1 // bit 2
 
 /** 注解标志位 (F entry, PDF spec Table 170) */
-const ANNOT_FLAG_HIDDEN = 1 << 1   // bit 2
-const ANNOT_FLAG_NO_VIEW = 1 << 5  // bit 6
+const ANNOT_FLAG_HIDDEN = 1 << 1 // bit 2
+const ANNOT_FLAG_NO_VIEW = 1 << 5 // bit 6
 
 const BUILTIN_FONT_URLS: Record<BuiltinFont, string[]> = {
   'source-han-sans': ['/fonts/SourceHanSansSC-Regular.ttf', '/fonts/SourceHanSansSC-Regular.otf'],
@@ -37,7 +55,7 @@ const fetchWithRetry = async (url: string, maxRetries = 3): Promise<ArrayBuffer>
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 
-const parseColorToRgb = (color?: string) => {
+const parseColorRgbComponents = (color?: string): [number, number, number] | undefined => {
   if (!color) {
     return undefined
   }
@@ -50,17 +68,17 @@ const parseColorToRgb = (color?: string) => {
   const hex = text.startsWith('#') ? text.slice(1) : text
   if (/^[0-9a-f]{3,8}$/i.test(hex)) {
     if (hex.length === 3 || hex.length === 4) {
-      const r = parseInt(hex[0] + hex[0], 16)
-      const g = parseInt(hex[1] + hex[1], 16)
-      const b = parseInt(hex[2] + hex[2], 16)
-      return rgb(r / 255, g / 255, b / 255)
+      const r = parseInt(hex[0] + hex[0], 16) / 255
+      const g = parseInt(hex[1] + hex[1], 16) / 255
+      const b = parseInt(hex[2] + hex[2], 16) / 255
+      return [r, g, b]
     }
 
     if (hex.length === 6 || hex.length === 8) {
-      const r = parseInt(hex.slice(0, 2), 16)
-      const g = parseInt(hex.slice(2, 4), 16)
-      const b = parseInt(hex.slice(4, 6), 16)
-      return rgb(r / 255, g / 255, b / 255)
+      const r = parseInt(hex.slice(0, 2), 16) / 255
+      const g = parseInt(hex.slice(2, 4), 16) / 255
+      const b = parseInt(hex.slice(4, 6), 16) / 255
+      return [r, g, b]
     }
   }
 
@@ -72,7 +90,7 @@ const parseColorToRgb = (color?: string) => {
       const g = clamp(Number(parts[1]), 0, 255)
       const b = clamp(Number(parts[2]), 0, 255)
       if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
-        return rgb(r / 255, g / 255, b / 255)
+        return [r / 255, g / 255, b / 255]
       }
     }
   }
@@ -80,10 +98,15 @@ const parseColorToRgb = (color?: string) => {
   return undefined
 }
 
+const parseColorToRgb = (color?: string) => {
+  const parts = parseColorRgbComponents(color)
+  return parts ? rgb(parts[0], parts[1], parts[2]) : undefined
+}
+
 const buildWidgetStyle = (field: FieldModel) => {
   const borderColor = parseColorToRgb(field.appearance.borderColor)
   const backgroundColor = parseColorToRgb(field.appearance.backgroundColor)
-  const textColor = parseColorToRgb(field.appearance.textColor ?? field.appearance.borderColor)
+  const textColor = parseColorToRgb(field.appearance.textColor) ?? rgb(0, 0, 0)
   const borderWidth = clamp(field.appearance.borderWidth ?? 1, 0.5, 6)
 
   return {
@@ -100,18 +123,9 @@ const hasPrefix = (bytes: Uint8Array, prefix: number[]) =>
 const isOtfCffBytes = (bytes: Uint8Array) => hasPrefix(bytes, [0x4f, 0x54, 0x54, 0x4f])
 
 const isSupportedFontBytes = (bytes: Uint8Array) => {
-  // OTF: OTTO
-  if (hasPrefix(bytes, [0x4f, 0x54, 0x54, 0x4f])) {
-    return true
-  }
-  // TTF: 00 01 00 00
-  if (hasPrefix(bytes, [0x00, 0x01, 0x00, 0x00])) {
-    return true
-  }
-  // TTC: ttcf
-  if (hasPrefix(bytes, [0x74, 0x74, 0x63, 0x66])) {
-    return true
-  }
+  if (hasPrefix(bytes, [0x4f, 0x54, 0x54, 0x4f])) return true
+  if (hasPrefix(bytes, [0x00, 0x01, 0x00, 0x00])) return true
+  if (hasPrefix(bytes, [0x74, 0x74, 0x63, 0x66])) return true
   return false
 }
 
@@ -138,51 +152,45 @@ const loadBuiltinFontBytes = async (family: BuiltinFont): Promise<Uint8Array> =>
   )
 }
 
-/**
- * 根据 FontFamily 获取字体对象
- * - StandardFont: 使用 pdf-lib 内置标准字体（不需要嵌入、不需要 fontkit）
- * - BuiltinFont: 加载 public/fonts/ 中的字体文件（需要 fontkit）
- * - SystemFont: 通过 fontService 加载系统字体（需要 fontkit）
- */
 const getFont = async (
   pdfDocument: PDFDocument,
   fontFamily: string | undefined,
   fontCache: Map<string, PDFFont>,
+  usedFonts: Set<PDFFont>,
 ): Promise<PDFFont> => {
   const family = fontFamily || 'Helvetica'
 
   const cached = fontCache.get(family)
-  if (cached) return cached
+  if (cached) {
+    usedFonts.add(cached)
+    return cached
+  }
 
   let font: PDFFont
 
-  // PDF 标准字体
   if (family === 'Helvetica' || family === 'TimesRoman' || family === 'Courier') {
     const standardFontName =
-      family === 'TimesRoman' ? StandardFonts.TimesRoman
-        : family === 'Courier' ? StandardFonts.Courier
-        : StandardFonts.Helvetica
+      family === 'TimesRoman'
+        ? StandardFonts.TimesRoman
+        : family === 'Courier'
+          ? StandardFonts.Courier
+          : StandardFonts.Helvetica
     font = await pdfDocument.embedFont(standardFontName)
-  }
-  // 内置中文字体
-  else if (family === 'source-han-sans' || family === 'source-han-serif') {
+  } else if (family === 'source-han-sans' || family === 'source-han-serif') {
     pdfDocument.registerFontkit(fontkit)
     const fontBytes = await loadBuiltinFontBytes(family as BuiltinFont)
     font = await pdfDocument.embedFont(fontBytes, { subset: !isOtfCffBytes(fontBytes) })
-  }
-  // 系统字体
-  else if (family.startsWith('system:')) {
+  } else if (family.startsWith('system:')) {
     pdfDocument.registerFontkit(fontkit)
     const postscriptName = family.slice(7)
     const fontData = await loadSystemFontData(postscriptName)
     font = await pdfDocument.embedFont(new Uint8Array(fontData), { subset: true })
-  }
-  // Fallback
-  else {
+  } else {
     font = await pdfDocument.embedFont(StandardFonts.Helvetica)
   }
 
   fontCache.set(family, font)
+  usedFonts.add(font)
   return font
 }
 
@@ -191,121 +199,40 @@ const getTargetPage = (pdfDocument: PDFDocument, pageIndex: number) => {
   return pages[pageIndex] ?? pages[0]
 }
 
-const ensureTextField = (
-  form: ReturnType<PDFDocument['getForm']>,
-  field: FieldModel,
-  pdfDocument: PDFDocument,
-) => {
-  const style = buildWidgetStyle(field)
+const matchesPdfFieldType = (pdfField: PDFField, fieldType: FieldType): boolean => {
+  if (fieldType === 'text') return pdfField instanceof PDFTextField
+  if (fieldType === 'checkbox') return pdfField instanceof PDFCheckBox
+  if (fieldType === 'radio') return pdfField instanceof PDFRadioGroup
+  if (fieldType === 'choice') return pdfField instanceof PDFDropdown || pdfField instanceof PDFOptionList
+  return false
+}
+
+const getWidgetCount = (pdfField: PDFField): number => {
   try {
-    return form.getTextField(field.fieldName)
+    const widgets = (pdfField as unknown as { acroField?: { getWidgets?: () => unknown[] } }).acroField?.getWidgets?.()
+    return Array.isArray(widgets) ? widgets.length : 0
   } catch {
-    const page = getTargetPage(pdfDocument, field.pageIndex)
-    const created = form.createTextField(field.fieldName)
-    created.addToPage(page, {
-      x: field.rectPdf.x,
-      y: field.rectPdf.y,
-      width: field.rectPdf.width,
-      height: field.rectPdf.height,
-      ...style,
-    })
-    return created
+    return 0
   }
 }
 
-const ensureCheckBox = (
-  form: ReturnType<PDFDocument['getForm']>,
-  field: FieldModel,
-  pdfDocument: PDFDocument,
-) => {
-  const style = buildWidgetStyle(field)
+const extractWidgetPageIdx = (pdfDocument: PDFDocument, widget: unknown): number => {
   try {
-    return form.getCheckBox(field.fieldName)
+    const w = widget as { P?: () => unknown; dict?: PDFDict }
+    const pages = pdfDocument.getPages()
+    const pVal = w.P?.()
+    const pRef = pVal && typeof pVal === 'object' && 'ref' in pVal ? (pVal as { ref?: unknown }).ref : pVal
+    const byPRef = pRef ? pages.findIndex((p) => p.ref === pRef) : -1
+    if (byPRef >= 0) return byPRef
+    const dictP = w.dict?.get?.(PDFName.of('P'))
+    const byDict = dictP ? pages.findIndex((p) => p.ref === dictP) : -1
+    return byDict >= 0 ? byDict : 0
   } catch {
-    const page = getTargetPage(pdfDocument, field.pageIndex)
-    const created = form.createCheckBox(field.fieldName)
-    created.addToPage(page, {
-      x: field.rectPdf.x,
-      y: field.rectPdf.y,
-      width: field.rectPdf.width,
-      height: field.rectPdf.height,
-      ...style,
-    })
-    return created
+    return 0
   }
 }
 
-const ensureChoice = (
-  form: ReturnType<PDFDocument['getForm']>,
-  field: FieldModel,
-  pdfDocument: PDFDocument,
-) => {
-  const style = buildWidgetStyle(field)
-  try {
-    return form.getDropdown(field.fieldName)
-  } catch {
-    const page = getTargetPage(pdfDocument, field.pageIndex)
-    const created = form.createDropdown(field.fieldName)
-    created.addToPage(page, {
-      x: field.rectPdf.x,
-      y: field.rectPdf.y,
-      width: field.rectPdf.width,
-      height: field.rectPdf.height,
-      ...style,
-    })
-    return created
-  }
-}
-
-const ensureRadioGroup = (
-  form: ReturnType<PDFDocument['getForm']>,
-  field: FieldModel,
-  pdfDocument: PDFDocument,
-) => {
-  const style = buildWidgetStyle(field)
-  const groupName = field.radio?.groupName ?? field.fieldName
-  try {
-    return form.getRadioGroup(groupName)
-  } catch {
-    const created = form.createRadioGroup(groupName)
-    const page = getTargetPage(pdfDocument, field.pageIndex)
-    created.addOptionToPage(field.radio?.optionValue ?? 'option-1', page, {
-      x: field.rectPdf.x,
-      y: field.rectPdf.y,
-      width: field.rectPdf.width,
-      height: field.rectPdf.height,
-      ...style,
-    })
-    return created
-  }
-}
-
-/** 将字段的 rectPdf 写入 widget 的 /Rect，确保拖动后位置同步到 PDF */
-const updateWidgetRect = (target: unknown, rect: { x: number; y: number; width: number; height: number }): void => {
-  try {
-    const acroField = (target as { acroField?: { dict?: PDFDict } }).acroField
-    if (!acroField?.dict) return
-    const dict = acroField.dict
-    const { x, y, width, height } = rect
-    const rectArray = [x, y, x + width, y + height]
-
-    const kids = dict.lookup(PDFName.of('Kids'))
-    if (kids instanceof PDFArray && kids.size() > 0) {
-      // 字段有独立的 widget Kids
-      for (let i = 0; i < kids.size(); i++) {
-        const kid = kids.lookup(i)
-        if (kid instanceof PDFDict) {
-          kid.set(PDFName.of('Rect'), kid.context.obj(rectArray))
-        }
-      }
-    } else {
-      // 合并的 field+widget（字段自身即为 widget）
-      dict.set(PDFName.of('Rect'), dict.context.obj(rectArray))
-    }
-  } catch { /* 静默 */ }
-}
-
-/** 获取字段的底层 PDFDict（处理 acroField 层级） */
+/** 获取字段的底层 PDFDict */
 const getFieldDict = (target: unknown): PDFDict | null => {
   try {
     const acroField = (target as { acroField?: { dict?: unknown } }).acroField
@@ -317,20 +244,78 @@ const getFieldDict = (target: unknown): PDFDict | null => {
   }
 }
 
-/** 获取字段的所有 Widget 字典（处理 Kids 结构） */
+/** 仅返回真正的 Widget 注解字典列表（存在 Kids 时只返回 Kids，避免污染父字段字典） */
 const getWidgetDicts = (dict: PDFDict): PDFDict[] => {
   try {
-    const dicts: PDFDict[] = [dict]
     const kids = dict.lookup(PDFName.of('Kids'))
-    if (kids instanceof PDFArray) {
+    if (kids instanceof PDFArray && kids.size() > 0) {
+      const result: PDFDict[] = []
       for (let i = 0; i < kids.size(); i++) {
         const kid = kids.lookup(i)
-        if (kid instanceof PDFDict) dicts.push(kid)
+        if (kid instanceof PDFDict) result.push(kid)
       }
+      return result.length > 0 ? result : [dict]
     }
-    return dicts
+    return [dict]
   } catch {
     return [dict]
+  }
+}
+
+/** 将单个 widget 的位置、/MK 边框背景、/BS 线宽、/F 可见性写回 PDF */
+const applyWidgetVisualStyle = (widgetDict: PDFDict, field: FieldModel): void => {
+  try {
+    const ctx = widgetDict.context
+    const { x, y, width, height } = field.rectPdf
+    widgetDict.set(PDFName.of('Rect'), ctx.obj([x, y, x + width, y + height]))
+
+    // /MK：边框色 (BC) 与背景色 (BG)
+    let mk = widgetDict.lookup(PDFName.of('MK'))
+    const borderRgb = parseColorRgbComponents(field.appearance.borderColor)
+    const bgRgb = parseColorRgbComponents(field.appearance.backgroundColor)
+
+    if (borderRgb || bgRgb) {
+      if (!(mk instanceof PDFDict)) {
+        mk = ctx.obj({})
+        widgetDict.set(PDFName.of('MK'), mk)
+      }
+      const mkDict = mk as PDFDict
+      if (borderRgb) {
+        mkDict.set(PDFName.of('BC'), ctx.obj(borderRgb))
+      } else {
+        mkDict.delete(PDFName.of('BC'))
+      }
+      if (bgRgb) {
+        mkDict.set(PDFName.of('BG'), ctx.obj(bgRgb))
+      } else {
+        mkDict.delete(PDFName.of('BG'))
+      }
+    } else if (mk instanceof PDFDict) {
+      mk.delete(PDFName.of('BC'))
+      mk.delete(PDFName.of('BG'))
+    }
+
+    // /BS：边框线宽
+    if (field.appearance.borderWidth !== undefined) {
+      let bs = widgetDict.lookup(PDFName.of('BS'))
+      if (!(bs instanceof PDFDict)) {
+        bs = ctx.obj({})
+        widgetDict.set(PDFName.of('BS'), bs)
+      }
+      ;(bs as PDFDict).set(PDFName.of('W'), PDFNumber.of(clamp(field.appearance.borderWidth, 0.5, 6)))
+    }
+
+    // /F：可见性标志
+    const fValue = widgetDict.lookup(PDFName.of('F'))
+    let annotFlags = fValue instanceof PDFNumber ? fValue.asNumber() : 4 // bit 3 = Print
+    if (field.flags.visibility === 'hidden') {
+      annotFlags |= ANNOT_FLAG_HIDDEN | ANNOT_FLAG_NO_VIEW
+    } else {
+      annotFlags &= ~(ANNOT_FLAG_HIDDEN | ANNOT_FLAG_NO_VIEW)
+    }
+    widgetDict.set(PDFName.of('F'), PDFNumber.of(annotFlags))
+  } catch {
+    /* 静默 */
   }
 }
 
@@ -353,7 +338,9 @@ const setDaFontSize = (dict: PDFDict, fontSize: number): void => {
       .trim()
       .replace(/\d+(?:\.\d+)?(?=\s+Tf)/, String(fontSize))
     dict.set(PDFName.of('DA'), PDFString.of(updatedDa))
-  } catch { /* 静默 */ }
+  } catch {
+    /* 静默 */
+  }
 }
 
 /** 将 /AP /N 替换为空外观流 */
@@ -369,7 +356,9 @@ const replaceApWithEmptyStream = (widgetDict: PDFDict, pdfDocument: PDFDocument)
     if (bbox) emptyStream.dict.set(PDFName.of('BBox'), bbox)
     if (subtype) emptyStream.dict.set(PDFName.of('Subtype'), subtype)
     ap.set(PDFName.of('N'), pdfDocument.context.register(emptyStream))
-  } catch { /* 静默 */ }
+  } catch {
+    /* 静默 */
+  }
 }
 
 /** 将字段标志（readOnly / required）写入 /Ff */
@@ -378,10 +367,7 @@ const applyFieldFlags = (target: unknown, field: FieldModel): void => {
   if (!dict) return
   try {
     const ffValue = dict.lookup(PDFName.of('Ff'))
-    let flags = 0
-    if (ffValue instanceof PDFNumber) {
-      flags = ffValue.asNumber()
-    }
+    let flags = ffValue instanceof PDFNumber ? ffValue.asNumber() : 0
     if (field.flags.readOnly) {
       flags |= FIELD_FLAG_READ_ONLY
     } else {
@@ -393,31 +379,9 @@ const applyFieldFlags = (target: unknown, field: FieldModel): void => {
       flags &= ~FIELD_FLAG_REQUIRED
     }
     dict.set(PDFName.of('Ff'), PDFNumber.of(flags))
-  } catch { /* 静默 */ }
-}
-
-/** 将 visibility 写入 widget 注解的 /F 标志 */
-const applyVisibility = (target: unknown, field: FieldModel): void => {
-  const dict = getFieldDict(target)
-  if (!dict) return
-  try {
-    const widgetDicts = getWidgetDicts(dict)
-    for (const widgetDict of widgetDicts) {
-      const fValue = widgetDict.lookup(PDFName.of('F'))
-      let annotFlags = 0
-      if (fValue instanceof PDFNumber) {
-        annotFlags = fValue.asNumber()
-      }
-      if (field.flags.visibility === 'hidden') {
-        annotFlags |= ANNOT_FLAG_HIDDEN
-        annotFlags |= ANNOT_FLAG_NO_VIEW
-      } else {
-        annotFlags &= ~ANNOT_FLAG_HIDDEN
-        annotFlags &= ~ANNOT_FLAG_NO_VIEW
-      }
-      widgetDict.set(PDFName.of('F'), PDFNumber.of(annotFlags))
-    }
-  } catch { /* 静默 */ }
+  } catch {
+    /* 静默 */
+  }
 }
 
 /** 将 alignment 写入字段的 /Q (Quadding) */
@@ -428,14 +392,25 @@ const applyAlignment = (target: unknown, field: FieldModel): void => {
   try {
     const quadding = field.appearance.align === 'center' ? 1 : field.appearance.align === 'right' ? 2 : 0
     dict.set(PDFName.of('Q'), PDFNumber.of(quadding))
-  } catch { /* 静默 */ }
+  } catch {
+    /* 静默 */
+  }
 }
 
-/** 将文本颜色写入 /DA 中的 rg 操作符 */
+/** 将文本颜色写入 /DA（兼容 RGB `r g b rg`、灰度 `g g` 以及无颜色指令场景） */
 const setDaTextColor = (dict: PDFDict, colorHex: string): void => {
   try {
+    const rgbParts = parseColorRgbComponents(colorHex)
+    if (!rgbParts) return
+    const [r, g, b] = rgbParts
+    const rgOp = `${r} ${g} ${b} rg`
+
     const daValue = dict.lookup(PDFName.of('DA'))
-    if (!daValue) return
+    if (!daValue) {
+      dict.set(PDFName.of('DA'), PDFString.of(`/Helv 12 Tf ${rgOp}`))
+      return
+    }
+
     let daText: string
     if (daValue instanceof PDFString) {
       daText = daValue.asString()
@@ -444,177 +419,403 @@ const setDaTextColor = (dict: PDFDict, colorHex: string): void => {
     } else {
       daText = String(daValue)
     }
-    const hex = colorHex.replace('#', '')
-    if (!/^[0-9a-fA-F]{6}$/.test(hex)) return
-    const r = parseInt(hex.slice(0, 2), 16) / 255
-    const g = parseInt(hex.slice(2, 4), 16) / 255
-    const b = parseInt(hex.slice(4, 6), 16) / 255
+
     const normalized = daText.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim()
-    const updatedDa = normalized.replace(
-      /[\d.]+\s+[\d.]+\s+[\d.]+\s+rg/,
-      `${r} ${g} ${b} rg`,
-    )
+    let updatedDa: string
+    if (/[\d.]+\s+[\d.]+\s+[\d.]+\s+rg/.test(normalized)) {
+      updatedDa = normalized.replace(/[\d.]+\s+[\d.]+\s+[\d.]+\s+rg/, rgOp)
+    } else if (/(?:^|\s)[\d.]+\s+g(?=\s|$)/.test(normalized)) {
+      updatedDa = normalized.replace(/(?:^|\s)[\d.]+\s+g(?=\s|$)/, ` ${rgOp}`).trim()
+    } else {
+      updatedDa = `${normalized} ${rgOp}`.trim()
+    }
     dict.set(PDFName.of('DA'), PDFString.of(updatedDa))
-  } catch { /* 静默 */ }
+  } catch {
+    /* 静默 */
+  }
 }
 
-/** 应用 autoSize 设置：/DA 字号=0 + /AP 存在（/DR 由 ensureAcroFormDR 统一设置） */
-const applyAutoSize = (field: FieldModel, target: unknown, pdfDocument: PDFDocument): void => {
-  if (field.fieldType !== 'text' || field.multiline) return
-  if (!field.appearance.autoSize) return
+/** 应用 autoSize 设置：/DA 字号=0 + /AP 处理 */
+const applyAutoSize = (field: FieldModel, target: unknown, pdfDocument: PDFDocument): boolean => {
+  if (field.fieldType !== 'text' || field.multiline) return false
+  if (!field.appearance.autoSize) return false
 
   const dict = getFieldDict(target)
-  if (!dict) return
+  if (!dict) return false
 
-  // /DA 字号设为 0 启用 autoSize
   setDaFontSize(dict, 0)
 
-  // /AP 作为失焦回退渲染（"q Q" 空流即可）
   const widgetDicts = getWidgetDicts(dict)
   for (const widgetDict of widgetDicts) {
     replaceApWithEmptyStream(widgetDict, pdfDocument)
   }
+  return true
 }
 
-/** 确保 AcroForm 上存在 /DR（Default Resources），包含所用字体引用。
- *  PDF 阅读器需要 /DR 中的字体度量来计算 autoSize 字号。
- *  注意：pdf-lib 的 updateAppearances(font) 不会设置 AcroForm 级别的 /DR。 */
+/** 确保 AcroForm /DR/Font 中包含所有实际使用的字体（使用 font.name 与 /DA 保持一致，并合并已有 /DR） */
 const ensureAcroFormDR = (
   form: ReturnType<PDFDocument['getForm']>,
-  fontCache: Map<string, PDFFont>,
+  usedFonts: Set<PDFFont>,
+  hasAutoSize: boolean,
 ): void => {
   try {
     const acroFormDict = form.acroForm.dict
-    // 如果已有 /DR 则保留
-    if (acroFormDict.lookup(PDFName.of('DR'))) return
-
     const ctx = acroFormDict.context
-    const fontsDict = ctx.obj({})
 
-    for (const [name, font] of fontCache.entries()) {
-      ;(fontsDict as PDFDict).set(PDFName.of(name), font.ref)
+    let drDict = acroFormDict.lookup(PDFName.of('DR'))
+    if (!(drDict instanceof PDFDict)) {
+      drDict = ctx.obj({})
+      acroFormDict.set(PDFName.of('DR'), ctx.register(drDict))
     }
 
-    const drDict = ctx.obj({ Font: fontsDict })
-    acroFormDict.set(PDFName.of('DR'), ctx.register(drDict))
-  } catch { /* 静默 */ }
+    let fontsDict = (drDict as PDFDict).lookup(PDFName.of('Font'))
+    if (!(fontsDict instanceof PDFDict)) {
+      fontsDict = ctx.obj({})
+      ;(drDict as PDFDict).set(PDFName.of('Font'), fontsDict)
+    }
+
+    for (const font of usedFonts) {
+      ;(fontsDict as PDFDict).set(PDFName.of(font.name), font.ref)
+    }
+
+    if (hasAutoSize) {
+      acroFormDict.set(PDFName.of('NeedAppearances'), ctx.obj(true))
+    }
+  } catch {
+    /* 静默 */
+  }
 }
 
 export const exportPdf = async (bytes: Uint8Array, fields: FieldModel[]): Promise<Uint8Array> => {
   const pdfDocument = await PDFDocument.load(cloneBytes(bytes))
   const form = pdfDocument.getForm()
   const fontCache = new Map<string, PDFFont>()
+  const usedFonts = new Set<PDFFont>()
+  let hasAutoSize = false
+
+  // 按名称对非单选与单选字段分组
+  const nonRadioGroups = new Map<string, FieldModel[]>()
+  const radioGroups = new Map<string, FieldModel[]>()
 
   for (const field of fields) {
-    if (field.fieldType === 'text') {
-      const textField = ensureTextField(form, field, pdfDocument)
-      const font = await getFont(pdfDocument, field.appearance.fontFamily, fontCache)
-      textField.setText(typeof field.defaultValue === 'string' ? field.defaultValue : '')
-      // 对所有 text 字段（包括 autoSize）都显式设置字号，
-      // 确保 updateAppearances 生成的 /AP 外观流有有效字号
-      const fontSize = field.appearance.fontSize && field.appearance.fontSize > 0
-        ? field.appearance.fontSize
-        : 12
+    if (field.fieldType === 'radio') {
+      const groupName = field.radio?.groupName || field.fieldName
+      const list = radioGroups.get(groupName) ?? []
+      list.push(field)
+      radioGroups.set(groupName, list)
+    } else {
+      const list = nonRadioGroups.get(field.fieldName) ?? []
+      list.push(field)
+      nonRadioGroups.set(field.fieldName, list)
+    }
+  }
+
+  // 决定哪些原有 PDFField 可以原地保留，其余（已删除、改名、改类型、跨页、widget 数量变更、radio）先移除再重建
+  const existingFields = (() => {
+    try {
+      return form.getFields()
+    } catch {
+      return [] as PDFField[]
+    }
+  })()
+
+  for (const origField of existingFields) {
+    const origName = origField.getName()
+    const targetGroup = nonRadioGroups.get(origName)
+
+    let canKeepInPlace = false
+    if (targetGroup && targetGroup.length > 0 && !radioGroups.has(origName)) {
+      const primary = targetGroup[0]
+      const origWidgets = (origField as unknown as { acroField?: { getWidgets?: () => unknown[] } }).acroField?.getWidgets?.() ?? []
+      const sameType = matchesPdfFieldType(origField, primary.fieldType)
+      const sameSource = targetGroup.every(
+        (item, idx) =>
+          item.sourceFieldName === origName &&
+          (item.sourceWidgetIndex ?? idx) === idx &&
+          item.fieldType === primary.fieldType,
+      )
+      const sameCount = getWidgetCount(origField) === targetGroup.length
+      const samePages =
+        sameCount &&
+        targetGroup.every((item, idx) => extractWidgetPageIdx(pdfDocument, origWidgets[idx]) === item.pageIndex)
+
+      canKeepInPlace = sameType && sameSource && sameCount && samePages
+    }
+
+    if (!canKeepInPlace) {
+      try {
+        form.removeField(origField)
+      } catch {
+        // 某些损坏 PDF 的孤立字段可能移除失败，继续其余字段处理
+      }
+    }
+  }
+
+  // 1) 写回非单选字段（text / checkbox / choice）
+  for (const [fieldName, groupItems] of nonRadioGroups.entries()) {
+    const primary = groupItems[0]
+
+    if (primary.fieldType === 'text') {
+      let textField: PDFTextField
+      try {
+        textField = form.getTextField(fieldName)
+      } catch {
+        textField = form.createTextField(fieldName)
+        textField.addToPage(getTargetPage(pdfDocument, primary.pageIndex), {
+          x: primary.rectPdf.x,
+          y: primary.rectPdf.y,
+          width: primary.rectPdf.width,
+          height: primary.rectPdf.height,
+          ...buildWidgetStyle(primary),
+        })
+      }
+
+      for (let i = 1; i < groupItems.length; i++) {
+        const existingCount = getWidgetCount(textField)
+        if (i >= existingCount) {
+          const item = groupItems[i]
+          textField.addToPage(getTargetPage(pdfDocument, item.pageIndex), {
+            x: item.rectPdf.x,
+            y: item.rectPdf.y,
+            width: item.rectPdf.width,
+            height: item.rectPdf.height,
+            ...buildWidgetStyle(item),
+          })
+        }
+      }
+
+      const font = await getFont(pdfDocument, primary.appearance.fontFamily, fontCache, usedFonts)
+      textField.setText(typeof primary.defaultValue === 'string' ? primary.defaultValue : '')
+      const fontSize = primary.appearance.fontSize && primary.appearance.fontSize > 0 ? primary.appearance.fontSize : 12
       textField.setFontSize(fontSize)
-      if (field.multiline) {
+      if (primary.multiline) {
         textField.enableMultiline()
       } else {
         textField.disableMultiline()
       }
-      if (field.maxLen && field.maxLen > 0) {
-        textField.setMaxLength(field.maxLen)
+
+      const fieldDict = getFieldDict(textField)
+      if (primary.maxLen && primary.maxLen > 0) {
+        textField.setMaxLength(primary.maxLen)
+      } else if (fieldDict) {
+        fieldDict.delete(PDFName.of('MaxLen'))
       }
-      // 写入 /DA 文本颜色（在 updateAppearances 之前，以便 AP 流使用正确颜色）
-      const textColor = field.appearance.textColor
-      if (textColor) {
-        const dict = getFieldDict(textField)
-        if (dict) setDaTextColor(dict, textColor)
+
+      if (fieldDict) {
+        setDaTextColor(fieldDict, primary.appearance.textColor ?? '#000000')
       }
-      // 写入 /Q 对齐方式（在 updateAppearances 之前，以便 AP 流使用正确对齐）
-      applyAlignment(textField, field)
-      // 始终调用 updateAppearances 生成外观并嵌入字体资源，autoSize 字段保留 /AP 作为兼容回退
+      applyAlignment(textField, primary)
       textField.updateAppearances(font)
-      applyAutoSize(field, textField, pdfDocument)
-      applyFieldFlags(textField, field)
-      applyVisibility(textField, field)
-      updateWidgetRect(textField, field.rectPdf)
+      if (applyAutoSize(primary, textField, pdfDocument)) {
+        hasAutoSize = true
+      }
+      applyFieldFlags(textField, primary)
+
+      if (fieldDict) {
+        const widgetDicts = getWidgetDicts(fieldDict)
+        groupItems.forEach((item, idx) => {
+          const targetDict = widgetDicts[idx] ?? widgetDicts[0]
+          if (targetDict) applyWidgetVisualStyle(targetDict, item)
+        })
+      }
       continue
     }
 
-    if (field.fieldType === 'checkbox') {
-      const checkbox = ensureCheckBox(form, field, pdfDocument)
-      if (field.defaultValue) {
+    if (primary.fieldType === 'checkbox') {
+      let checkbox: PDFCheckBox
+      try {
+        checkbox = form.getCheckBox(fieldName)
+      } catch {
+        checkbox = form.createCheckBox(fieldName)
+        checkbox.addToPage(getTargetPage(pdfDocument, primary.pageIndex), {
+          x: primary.rectPdf.x,
+          y: primary.rectPdf.y,
+          width: primary.rectPdf.width,
+          height: primary.rectPdf.height,
+          ...buildWidgetStyle(primary),
+        })
+      }
+
+      for (let i = 1; i < groupItems.length; i++) {
+        if (i >= getWidgetCount(checkbox)) {
+          const item = groupItems[i]
+          checkbox.addToPage(getTargetPage(pdfDocument, item.pageIndex), {
+            x: item.rectPdf.x,
+            y: item.rectPdf.y,
+            width: item.rectPdf.width,
+            height: item.rectPdf.height,
+            ...buildWidgetStyle(item),
+          })
+        }
+      }
+
+      if (primary.defaultValue) {
         checkbox.check()
       } else {
         checkbox.uncheck()
       }
-      applyFieldFlags(checkbox, field)
-      applyVisibility(checkbox, field)
-      updateWidgetRect(checkbox, field.rectPdf)
+      applyFieldFlags(checkbox, primary)
+
+      const fieldDict = getFieldDict(checkbox)
+      if (fieldDict) {
+        const widgetDicts = getWidgetDicts(fieldDict)
+        groupItems.forEach((item, idx) => {
+          const targetDict = widgetDicts[idx] ?? widgetDicts[0]
+          if (targetDict) applyWidgetVisualStyle(targetDict, item)
+        })
+      }
       continue
     }
 
-    if (field.fieldType === 'choice') {
-      const choice = ensureChoice(form, field, pdfDocument)
-      if (field.appearance.fontSize && field.appearance.fontSize > 0) {
+    if (primary.fieldType === 'choice') {
+      let choice: PDFDropdown | PDFOptionList
+      const existingMaybe = (() => {
         try {
-          choice.setFontSize(field.appearance.fontSize)
+          return form.getFieldMaybe(fieldName)
         } catch {
-          // 某些字段在特定 PDF 上不支持修改字号，忽略即可。
+          return undefined
+        }
+      })()
+
+      if (existingMaybe instanceof PDFOptionList || existingMaybe instanceof PDFDropdown) {
+        choice = existingMaybe
+      } else {
+        const created = form.createDropdown(fieldName)
+        created.addToPage(getTargetPage(pdfDocument, primary.pageIndex), {
+          x: primary.rectPdf.x,
+          y: primary.rectPdf.y,
+          width: primary.rectPdf.width,
+          height: primary.rectPdf.height,
+          ...buildWidgetStyle(primary),
+        })
+        choice = created
+      }
+
+      for (let i = 1; i < groupItems.length; i++) {
+        if (i >= getWidgetCount(choice)) {
+          const item = groupItems[i]
+          choice.addToPage(getTargetPage(pdfDocument, item.pageIndex), {
+            x: item.rectPdf.x,
+            y: item.rectPdf.y,
+            width: item.rectPdf.width,
+            height: item.rectPdf.height,
+            ...buildWidgetStyle(item),
+          })
         }
       }
-      const options = field.options ?? []
+
+      if (primary.appearance.fontSize && primary.appearance.fontSize > 0) {
+        try {
+          choice.setFontSize(primary.appearance.fontSize)
+        } catch {
+          // 忽略部分字段不支持修改字号
+        }
+      }
+
+      const options = primary.options ?? []
       if (options.length > 0) {
         choice.setOptions(options)
       }
-      if (typeof field.defaultValue === 'string' && field.defaultValue.length > 0) {
+      if (typeof primary.defaultValue === 'string' && primary.defaultValue.length > 0) {
         try {
-          choice.select(field.defaultValue)
+          choice.select(primary.defaultValue)
         } catch {
-          // 用户输入可能不在 options 中：首版按宽松策略忽略。
+          // 忽略不在选项中的值
+        }
+      } else {
+        try {
+          choice.clear()
+        } catch {
+          /* 静默 */
         }
       }
 
-      const font = await getFont(pdfDocument, field.appearance.fontFamily, fontCache)
-      // 写入 /DA 文本颜色
-      const choiceTextColor = field.appearance.textColor
-      if (choiceTextColor) {
-        const dict = getFieldDict(choice)
-        if (dict) setDaTextColor(dict, choiceTextColor)
+      const font = await getFont(pdfDocument, primary.appearance.fontFamily, fontCache, usedFonts)
+      const fieldDict = getFieldDict(choice)
+      if (fieldDict) {
+        setDaTextColor(fieldDict, primary.appearance.textColor ?? '#000000')
       }
-      ;(choice as unknown as { updateAppearances?: (font: PDFFont) => void }).updateAppearances?.(
-          font,
-        )
-      applyFieldFlags(choice, field)
-      applyVisibility(choice, field)
-      updateWidgetRect(choice, field.rectPdf)
-      continue
-    }
+      ;(choice as unknown as { updateAppearances?: (f: PDFFont) => void }).updateAppearances?.(font)
+      applyFieldFlags(choice, primary)
 
-    if (field.fieldType === 'radio') {
-      const optionValue = field.radio?.optionValue ?? 'option-1'
-      const radio = ensureRadioGroup(form, field, pdfDocument)
-      try {
-        radio.select(optionValue)
-      } catch {
-        const page = getTargetPage(pdfDocument, field.pageIndex)
-        radio.addOptionToPage(optionValue, page, {
-          x: field.rectPdf.x,
-          y: field.rectPdf.y,
-          width: field.rectPdf.width,
-          height: field.rectPdf.height,
-          ...buildWidgetStyle(field),
+      if (fieldDict) {
+        const widgetDicts = getWidgetDicts(fieldDict)
+        groupItems.forEach((item, idx) => {
+          const targetDict = widgetDicts[idx] ?? widgetDicts[0]
+          if (targetDict) applyWidgetVisualStyle(targetDict, item)
         })
-        radio.select(optionValue)
       }
-      applyFieldFlags(radio, field)
-      applyVisibility(radio, field)
-      updateWidgetRect(radio, field.rectPdf)
     }
   }
 
-  // 设置 AcroForm /DR，PDF 阅读器需要它来计算 autoSize 字体大小
-  ensureAcroFormDR(form, fontCache)
+  // 2) 写回单选按钮组（按组聚合各 option widget，各自保留独立坐标/页码/样式）
+  for (const [groupName, groupItems] of radioGroups.entries()) {
+    if (groupItems.length === 0) continue
+
+    // 若恰好与非单选字段同名，先清理以免 createRadioGroup 冲突
+    const conflict = form.getFieldMaybe(groupName)
+    if (conflict) {
+      try {
+        form.removeField(conflict)
+      } catch {
+        /* 静默 */
+      }
+    }
+
+    const radioGroup = form.createRadioGroup(groupName)
+    const optionValues: string[] = []
+
+    for (let idx = 0; idx < groupItems.length; idx++) {
+      const item = groupItems[idx]
+      const rawOption = item.radio?.optionValue?.trim() || `option-${idx + 1}`
+      // 防止同一组内出现重复 optionValue 导致选择冲突
+      const optionValue = optionValues.includes(rawOption) ? `${rawOption}-${idx + 1}` : rawOption
+      optionValues.push(optionValue)
+
+      radioGroup.addOptionToPage(optionValue, getTargetPage(pdfDocument, item.pageIndex), {
+        x: item.rectPdf.x,
+        y: item.rectPdf.y,
+        width: item.rectPdf.width,
+        height: item.rectPdf.height,
+        ...buildWidgetStyle(item),
+      })
+    }
+
+    applyFieldFlags(radioGroup, groupItems[0])
+
+    const selectedCandidate = groupItems.find(
+      (item, idx) => typeof item.defaultValue === 'string' && item.defaultValue === optionValues[idx],
+    )
+    const fallbackSelected = groupItems.find(
+      (item) => typeof item.defaultValue === 'string' && item.defaultValue.trim().length > 0,
+    )
+    const selectedValue =
+      (selectedCandidate ? optionValues[groupItems.indexOf(selectedCandidate)] : undefined) ??
+      (typeof fallbackSelected?.defaultValue === 'string' && optionValues.includes(fallbackSelected.defaultValue)
+        ? fallbackSelected.defaultValue
+        : undefined)
+
+    if (selectedValue) {
+      try {
+        radioGroup.select(selectedValue)
+      } catch {
+        radioGroup.clear()
+      }
+    } else {
+      radioGroup.clear()
+    }
+
+    const fieldDict = getFieldDict(radioGroup)
+    if (fieldDict) {
+      const widgetDicts = getWidgetDicts(fieldDict)
+      groupItems.forEach((item, idx) => {
+        const targetDict = widgetDicts[idx]
+        if (targetDict) applyWidgetVisualStyle(targetDict, item)
+      })
+    }
+  }
+
+  ensureAcroFormDR(form, usedFonts, hasAutoSize)
 
   const saved = await pdfDocument.save()
   return new Uint8Array(saved)
